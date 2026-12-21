@@ -18,21 +18,22 @@ def check_fixture(host, runner, cc, assembler, objcopy, root, name):
     fixture = root / f'tests/runtime/{name}.lua'
     handlers = ((4, 3), (36, 1), (40, 3), (44, 2), (64, 1), (68, 0), (72, 2), (76, 2),
                 (104, 3), (108, 1), (112, 2), (116, 3), (120, 2), (124, 2),
-                (128, 2), (132, 2), (136, 3))
+                (128, 2), (132, 2), (136, 3), (140, 3), (144, 3), (148, 3),
+                (152, 3), (156, 2), (160, 0))
     report = run(host, str(fixture), str(out), capture_output=True).stdout
     values = dict(line.split('=') for line in report.splitlines())
     print(report, end='', flush=True)
     wrapper = ['.text', '.even', 'entry:']
     for offset, count in handlers:
         wrapper += [f' lea handler{offset}(%pc),%a0', f' move.l %a0,{offset}(%a5)']
-    wrapper += [' move.l #1000000,12(%a5)', ' move.l #0x811c9dc5,144(%a5)',
-                ' bsr generated', ' move.l 144(%a5),%d0', ' rts']
+    wrapper += [' move.l #1000000,12(%a5)', ' move.l #0x811c9dc5,164(%a5)',
+                ' bsr generated', ' move.l 164(%a5),%d0', ' rts']
     for offset, count in handlers:
         wrapper += [f'handler{offset}:', ' movem.l %d0-%d2,-(%sp)',
-                    ' move.l 144(%a5),%d0', ' rol.l #5,%d0', f' eori.l #{offset},%d0']
+                    ' move.l 164(%a5),%d0', ' rol.l #5,%d0', f' eori.l #{offset},%d0']
         for arg in range(count):
             wrapper += [' rol.l #5,%d0', f' move.l {arg*4}(%sp),%d1', ' eor.l %d1,%d0']
-        wrapper += [' move.l %d0,144(%a5)', ' lea 12(%sp),%sp',
+        wrapper += [' move.l %d0,164(%a5)', ' lea 12(%sp),%sp',
                     (' moveq #9,%d0' if offset == 112 else ' move.l #0xdead0000,%d0'), ' move.l #0xdead0001,%d1',
                     ' move.l #0xdead0002,%d2', ' movea.l #0xdead0003,%a0',
                     ' movea.l #0xdead0004,%a1', ' rts']
@@ -67,6 +68,7 @@ def main():
                     '    uint32_t pixel, planar, lines;',
                     '    const char *source;',
                     '};']
+    check_fixture(*sys.argv[1:], root, 'mesh3')
     for name in ('layers', 'sprites', 'cube-29', 'cube-173'):
         values, source = check_fixture(*sys.argv[1:], root, name)
         symbol = 'draw_' + name.replace('-', '_')

@@ -441,10 +441,10 @@ BOOT_JINGLE_OBJECT := build/amiga/source-view/boot_jingle.o
 MIGA80_DEMO_BUILD_DIR := $(AMIGA_BUILD_DIR)/source-view
 PTPLAYER_OBJECT := $(AMIGA_BUILD_DIR)/source-view/ptplayer.o
 MIGA80_DEMO_SOURCE := src/demo/music_host.c src/audio/mod.c src/demo/intro.c src/demo/intro_effect.c src/demo/file_picker.c src/demo/main.c src/demo/supervisor.c src/demo/stop_test.c $(EDITOR_SOURCE) \
-	src/demo/drawing_host.c src/demo/animation.c src/graphics/sprites.c src/graphics/drawing.c src/graphics/triangle.c src/graphics/planar_fill.c src/graphics/c2p4_reference.c \
+	src/demo/drawing_host.c src/demo/animation.c src/graphics/mesh3.c src/graphics/sprites.c src/graphics/drawing.c src/graphics/triangle.c src/graphics/planar_fill.c src/graphics/c2p4_reference.c \
 	src/graphics/c2p4_m68k.c src/graphics/c2p4_kalms.c
 MIGA80_DEMO_HEADERS := src/demo/music_host.h src/audio/mod.h src/demo/intro.h src/demo/intro_effect.h src/audio/boot_jingle.h src/demo/file_picker.h src/demo/supervisor.h src/demo/stop_test.h $(EDITOR_HEADER) \
-	src/demo/drawing_host.h src/demo/animation.h src/graphics/sprites.h src/graphics/drawing.h src/graphics/planar_fill.h src/graphics/color_response_data.h src/graphics/c2p4_reference.h
+	src/demo/drawing_host.h src/demo/animation.h src/graphics/mesh3.h src/graphics/fill_row.h src/graphics/sprites.h src/graphics/drawing.h src/graphics/planar_fill.h src/graphics/color_response_data.h src/graphics/c2p4_reference.h
 MIGA80_DEMO_RUNTIME_SOURCE := src/demo/music_bridge.S src/demo/runtime_guarded.S src/demo/drawing_bridge.S src/graphics/triangle_m68k.S \
 	src/graphics/c2p4_m68k.S src/graphics/c2p4_kalms.S
 MIGA80_DEMO_COMPILER_SOURCES := $(COMPILER_ABI_SOURCE) \
@@ -711,7 +711,7 @@ DRAWING_TEST_HEADER := build/generated/drawing_test_data.h
 DRAWING_TEST_SOURCES := tests/host/drawing/main.c tests/host/drawing/triangles.c \
         tests/host/drawing/sprites.c src/graphics/sprites.c src/graphics/drawing.c src/graphics/triangle.c src/graphics/planar_fill.c
 
-$(DRAWING_TEST_PROGRAM): $(DRAWING_TEST_SOURCES) src/graphics/planar_fill.h tests/host/drawing/check_planar_fill.h $(FONT4X8_GENERATED_HEADER) \
+$(DRAWING_TEST_PROGRAM): $(DRAWING_TEST_SOURCES) src/graphics/planar_fill.h src/graphics/fill_row.h tests/host/drawing/check_planar_fill.h $(FONT4X8_GENERATED_HEADER) \
         src/graphics/drawing.h src/graphics/sprites.h $(COMPILER_SOURCES) $(COMPILER_HEADERS) \
         $(COMPILER_ENCODER_SOURCE) $(COMPILER_ENCODER_HEADER) compiler/abi/runtime.h Makefile
 	@mkdir -p $(dir $@)
@@ -720,7 +720,7 @@ $(DRAWING_TEST_PROGRAM): $(DRAWING_TEST_SOURCES) src/graphics/planar_fill.h test
 		$(COMPILER_SOURCES) -o $@
 
 $(DRAWING_TEST_HEADER): $(DRAWING_TEST_PROGRAM) $(MIGA68K_TEST_PROGRAM) \
-        tests/runtime/layers.lua tests/runtime/sprites.lua tests/runtime/cube-29.lua \
+        tests/runtime/layers.lua tests/runtime/sprites.lua tests/runtime/mesh3.lua tests/runtime/cube-29.lua \
         tests/runtime/cube-173.lua scripts/test-drawing.py
 	@mkdir -p $(REPORT_DIR)
 	$(PYTHON) scripts/test-drawing.py $(DRAWING_TEST_PROGRAM) $(MIGA68K_TEST_PROGRAM) \
@@ -1557,6 +1557,42 @@ $(ORBYS_ADF): $(MIGA80_RELEASE_ADF) assets/demo/Startup-Orbys
 orbys-fs-uae: $(ORBYS_ADF) orbys-test
 	MIGA80_FS_UAE_TIMEOUT_SECONDS=210 $(MIGA80_DEMO_ADF_TESTER) $< \
 		$(ORBYS_REPORT) ORBYS
+
+CORNELL_ADF := $(DISTRIBUTION_DIR)/miga80-cornell.adf
+CORNELL_REPORT := $(REPORT_DIR)/cornell-host.txt
+.PHONY: cornell-test cornell-adf cornell-fs-uae
+check: cornell-test
+MESH3_TEST := $(HOST_BUILD_DIR)/cornell/test
+MESH3_SOURCES := tests/host/mesh3/main.c src/graphics/mesh3.c src/graphics/drawing.c src/graphics/triangle.c
+$(MESH3_TEST): $(MESH3_SOURCES) src/graphics/mesh3.h src/graphics/planar_fill.h src/graphics/fill_row.h \
+        src/graphics/drawing.h src/graphics/color_response_data.h $(COMPILER_SOURCES) $(COMPILER_HEADERS) \
+        $(FONT4X8_GENERATED_HEADER) compiler/abi/runtime.h Makefile
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(PROJECT_CPPFLAGS) $(COMPILER_CPPFLAGS) $(HOST_CFLAGS) \
+		-I$(FONT4X8_GENERATED_DIR) -fsanitize=address,undefined $(MESH3_SOURCES) $(COMPILER_SOURCES) -o $@
+
+cornell-test: $(COMPILER_ENCODER_TEST_PROGRAM) assets/demo/cornell.lua $(MESH3_TEST)
+	@mkdir -p $(REPORT_DIR) $(HOST_BUILD_DIR)/cornell
+	$< --guarded assets/demo/cornell.lua $(HOST_BUILD_DIR)/cornell/main.bin \
+		$(HOST_BUILD_DIR)/cornell/main.s >$(CORNELL_REPORT)
+	$(TARGET_AS) -m68020 $(HOST_BUILD_DIR)/cornell/main.s -o $(HOST_BUILD_DIR)/cornell/main.o
+	$(TARGET_OBJCOPY) -O binary -j .text $(HOST_BUILD_DIR)/cornell/main.o $(HOST_BUILD_DIR)/cornell/gnu.bin
+	# GNU appends the string pool after the executable code.
+	$(PYTHON) -c 'from pathlib import Path; d=Path("$(HOST_BUILD_DIR)/cornell"); assert (d/"gnu.bin").read_bytes().startswith((d/"main.bin").read_bytes())'
+	$(MESH3_TEST) assets/demo/cornell.lua $(HOST_BUILD_DIR)/cornell
+
+cornell-adf: $(CORNELL_ADF)
+$(CORNELL_ADF): $(MIGA80_RELEASE_ADF) assets/demo/Startup-Cornell
+	@mkdir -p $(dir $@)
+	cp $< $@.tmp.adf
+	xdftool -f $@.tmp.adf delete S/Startup-Sequence + \
+		write assets/demo/Startup-Cornell S/Startup-Sequence
+	xdfscan $@.tmp.adf
+	mv $@.tmp.adf $@
+
+cornell-fs-uae: $(CORNELL_ADF) cornell-test
+	MIGA80_FS_UAE_TIMEOUT_SECONDS=210 $(MIGA80_DEMO_ADF_TESTER) $< \
+		$(CORNELL_REPORT) CORNELL
 
 # Separate executable and disk. The reference build keeps synchronous flip().
 A1200_BENCH := $(BENCHMARK_BUILD_DIR)/a1200

@@ -1316,7 +1316,7 @@ static int response_constant(const struct token *token, uint32_t *value)
         "RESPONSE_MUTED_METROPOLIS", "RESPONSE_PANCHRO_MONO",
         "RESPONSE_NTSC_1953", "RESPONSE_PAL_SECAM_625",
         "RESPONSE_OSKM_1960", "RESPONSE_DEUTAN_2009",
-        "RESPONSE_PROTAN_2009", "RESPONSE_VIOLET_DRIVE"
+        "RESPONSE_PROTAN_2009", "RESPONSE_VIOLET_DRIVE", "RESPONSE_CORNELL"
     };
     unsigned int index;
 
@@ -1337,7 +1337,31 @@ static int parse_primary(struct parser *parser)
     const struct token token = parser->current;
     uint32_t response;
 
-    if (response_constant(&token, &response)) {
+    if (current_identifier_is(parser, "mesh")) {
+        uint32_t id;
+        parser_advance(parser);
+        if (!expect(parser, TOKEN_LEFT_PAREN)) { return MIGA80_INVALID_NODE; }
+        if (parser->current.kind == TOKEN_STRING_LITERAL && token_is_word(&parser->current, "cube")) {
+            id = MIGA80_MESH_CUBE;
+        } else if (parser->current.kind == TOKEN_STRING_LITERAL && token_is_word(&parser->current, "cornell")) {
+            id = MIGA80_MESH_CORNELL;
+        } else {
+            set_diagnostic(parser->diagnostic, token.line, token.column,
+                           "mesh requires the literal name 'cube' or 'cornell'");
+            parser->failed = 1;
+            return MIGA80_INVALID_NODE;
+        }
+        parser_advance(parser);
+        if (!expect(parser, TOKEN_RIGHT_PAREN)) { return MIGA80_INVALID_NODE; }
+        return add_node(parser, MIGA80_AST_LITERAL_I32, token.line, token.column,
+                        MIGA80_INVALID_NODE, MIGA80_INVALID_NODE, id, 0U, MIGA80_TYPE_U8);
+    }
+    if (current_identifier_is(parser, "FLAT") || current_identifier_is(parser, "WIRE")) {
+        response = token_is_word(&token, "WIRE") ? MIGA80_MESH_WIRE : MIGA80_MESH_FLAT;
+    } else if (!response_constant(&token, &response)) {
+        response = UINT32_MAX;
+    }
+    if (response != UINT32_MAX) {
         parser_advance(parser);
         return add_node(parser, MIGA80_AST_LITERAL_I32, token.line,
                         token.column, MIGA80_INVALID_NODE,
@@ -2037,6 +2061,12 @@ const struct miga80_statement_signature miga80_statement_calls[MIGA80_AST_RETURN
         {MIGA80_TYPE_U8, MIGA80_TYPE_U8}},
     [MIGA80_AST_CALL_PALT] = {"palt", 2U,
         {MIGA80_TYPE_U8, MIGA80_TYPE_BOOL}},
+    [MIGA80_AST_CALL_VIEW3] = {"view3", 3U, {MIGA80_TYPE_FIX, MIGA80_TYPE_FIX, MIGA80_TYPE_FIX}},
+    [MIGA80_AST_CALL_POS3] = {"pos3", 3U, {MIGA80_TYPE_FIX, MIGA80_TYPE_FIX, MIGA80_TYPE_FIX}},
+    [MIGA80_AST_CALL_ROT3] = {"rot3", 3U, {MIGA80_TYPE_FIX, MIGA80_TYPE_FIX, MIGA80_TYPE_FIX}},
+    [MIGA80_AST_CALL_LIGHT3] = {"light3", 3U, {MIGA80_TYPE_FIX, MIGA80_TYPE_FIX, MIGA80_TYPE_FIX}},
+    [MIGA80_AST_CALL_DRAW3] = {"draw3", 2U, {MIGA80_TYPE_U8, MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_FLIP3] = {"flip3", 0U, {MIGA80_TYPE_VOID}},
 };
 
 /* All other identifiers in statement position start an assignment. */

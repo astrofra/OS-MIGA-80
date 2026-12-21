@@ -421,6 +421,12 @@ static const enum miga80_ir_opcode statement_opcodes[MIGA80_AST_RETURN] = {
     [MIGA80_AST_CALL_SSET] = MIGA80_IR_CALL_SSET,
     [MIGA80_AST_CALL_PAL] = MIGA80_IR_CALL_PAL,
     [MIGA80_AST_CALL_PALT] = MIGA80_IR_CALL_PALT,
+    [MIGA80_AST_CALL_VIEW3] = MIGA80_IR_CALL_VIEW3,
+    [MIGA80_AST_CALL_POS3] = MIGA80_IR_CALL_POS3,
+    [MIGA80_AST_CALL_ROT3] = MIGA80_IR_CALL_ROT3,
+    [MIGA80_AST_CALL_LIGHT3] = MIGA80_IR_CALL_LIGHT3,
+    [MIGA80_AST_CALL_DRAW3] = MIGA80_IR_CALL_DRAW3,
+    [MIGA80_AST_CALL_FLIP3] = MIGA80_IR_CALL_FLIP3,
 };
 
 static const struct miga80_statement_signature *statement_signature(enum miga80_ir_opcode opcode)
@@ -1462,6 +1468,20 @@ int miga80_evaluate_ir_with_runtime(
                                 "color_response runtime failed");
                 }
                 break;
+            case MIGA80_IR_CALL_VIEW3:
+            case MIGA80_IR_CALL_POS3:
+            case MIGA80_IR_CALL_ROT3:
+            case MIGA80_IR_CALL_LIGHT3:
+            case MIGA80_IR_CALL_DRAW3:
+            case MIGA80_IR_CALL_FLIP3: {
+                const enum miga80_ir_opcode op = instruction->opcode;
+                stack_size -= statement_signature(op)->count;
+                if (runtime == NULL || runtime->scene3 == NULL ||
+                    !runtime->scene3(runtime->context, op, stack + stack_size)) {
+                    return fail(diagnostic, instruction->line, instruction->column, "3D runtime failed");
+                }
+                break;
+            }
             case MIGA80_IR_CALL_SGET:
                 if (runtime == NULL || runtime->sget == NULL) {
                     return fail(diagnostic, instruction->line, instruction->column, "sget runtime service missing");

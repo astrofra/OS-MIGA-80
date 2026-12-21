@@ -16,6 +16,7 @@
 
 #include "demo/drawing_host.h"
 #include "graphics/planar_fill.h"
+#include "graphics/mesh3.h"
 #include "graphics/sprites.h"
 #include "demo/animation.h"
 #include "compiler/frontend/frontend.h"
@@ -29,7 +30,7 @@ extern struct Device *TimerBase; /* held by the animation owner */
 static volatile struct Custom *const draw_custom =
     (volatile struct Custom *)0xdff000UL;
 
-enum draw_kind { DRAW_LINE, DRAW_PIXEL, DRAW_CLEAR, DRAW_TRIANGLE };
+enum draw_kind { DRAW_LINE, DRAW_PIXEL, DRAW_CLEAR, DRAW_TRIANGLE, DRAW_MESH };
 
 struct draw_command {
     struct miga80_draw_line line;
@@ -60,8 +61,11 @@ struct miga80_host_drawing {
     enum miga80_c2p_backend backend;
     struct miga80_c2p_stats c2p;
     struct miga80_object_stats objects;
+    struct miga80_mesh3 *scene;
+    volatile int awaiting_display;
+    int early_request, submitted_objects;
 #ifdef MIGA80_OBJECT_BENCH
-    int overlap, awaiting_display;
+    int overlap;
 #endif
     struct miga80_video_stats video;
     struct miga80_bob_cache *cache;
@@ -325,6 +329,32 @@ static void fill_plane(UBYTE *end, UWORD modulo, UWORD size)
     draw_custom->bltsize = size;
 }
 
+static void fill_bounds(uint8_t *const planes[4], unsigned int first_word,
+                        unsigned int end_word, unsigned int top, unsigned int bottom)
+{
+    unsigned int plane, width, end;
+    UWORD size, modulo;
+    width = end_word - first_word;
+    end = (bottom - 1U) * MIGA80_DRAW_PLANE_STRIDE + (end_word - 1U) * 2U;
+    size = (UWORD)(((bottom - top) << 6) | width);
+    modulo = (UWORD)(MIGA80_DRAW_PLANE_STRIDE - 2U * width);
+    for (plane = 0U; plane < 4U; ++plane) {
+        fill_plane(planes[plane] + end, modulo, size);
+    }
+}
+
+/* The worker has resolved the colors. Only the owner sees the DMA bitmap. */
+static void draw_mesh(struct miga80_host_drawing *drawing)
+{
+    const struct miga80_mesh3 *s = drawing->scene;
+    clear_hardware(drawing, 0U);
+    wait_blitter();
+    miga80_mesh3_seed(s, drawing->surface.planes);
+    fill_bounds(drawing->surface.planes, s->first_word, s->end_word, s->top, s->bottom);
+    drawing->triangles += s->triangle_count;
+    ++drawing->video.mesh_batches;
+}
+
 /* Consume a full zero clear followed only by triangles. The four PF2
  * clears can run while the CPU prepares events in the idle mask. Return
  * the first command left for the ordinary ordered renderer. */
@@ -332,8 +362,7 @@ static ULONG draw_planar_fill(struct miga80_host_drawing *drawing)
 {
     struct miga80_planar_fill *fill = (struct miga80_planar_fill *)drawing->triangle_mask;
     struct EClockVal start, ready, seeded, done;
-    unsigned int i, plane, area, width, end;
-    UWORD size, modulo;
+    unsigned int i, plane, area;
     if (drawing->count < 3U || drawing->count > MIGA80_FILL_TRIANGLES + 1U ||
         drawing->commands[0].kind != DRAW_CLEAR || drawing->commands[0].line.color != 0U) {
         return 0U;
@@ -357,13 +386,7 @@ static ULONG draw_planar_fill(struct miga80_host_drawing *drawing)
     if (drawing->animation) { (void)ReadEClock(&ready); }
     miga80_planar_fill_seed(fill, drawing->surface.planes);
     if (drawing->animation) { (void)ReadEClock(&seeded); }
-    width = fill->end_word - fill->first_word;
-    end = (fill->bottom - 1U) * MIGA80_DRAW_PLANE_STRIDE + (fill->end_word - 1U) * 2U;
-    size = (UWORD)(((fill->bottom - fill->top) << 6) | width);
-    modulo = (UWORD)(MIGA80_DRAW_PLANE_STRIDE - 2U * width);
-    for (plane = 0U; plane < 4U; ++plane) {
-        fill_plane(drawing->surface.planes[plane] + end, modulo, size);
-    }
+    fill_bounds(drawing->surface.planes, fill->first_word, fill->end_word, fill->top, fill->bottom);
     if (drawing->animation) {
         /* Time the last word as well as setup. Each interval is much shorter
          * than a low-word E-clock wrap. Preparation overlaps the four clears. */
@@ -477,9 +500,7 @@ static void end_blits(UWORD saved)
     Permit();
 }
 
-#ifdef MIGA80_OBJECT_BENCH
-static void drain_objects(struct miga80_host_drawing *drawing);
-#endif
+static void drain_display(struct miga80_host_drawing *drawing);
 
 void miga80_host_drawing_flush(struct miga80_host_drawing *drawing)
 {
@@ -489,16 +510,17 @@ void miga80_host_drawing_flush(struct miga80_host_drawing *drawing)
     if (drawing->count == 0U) {
         return;
     }
-#ifdef MIGA80_OBJECT_BENCH
-    /* A successful return can flush trailing PLANAR commands after joining
-     * the worker, even if the last object frame still owns the bitmap. */
-    drain_objects(drawing);
-#endif
-    begin_planar_write(drawing, drawing->commands[0].kind == DRAW_CLEAR);
+    /* Successful worker exit can leave both a submitted frame and trailing
+     * PLANAR commands. Finish the swap before touching the back buffer. */
+    drain_display(drawing);
+    begin_planar_write(drawing, drawing->commands[0].kind == DRAW_CLEAR ||
+                       drawing->commands[0].kind == DRAW_MESH);
     saved_dma = begin_blits(drawing);
     for (index = draw_planar_fill(drawing); index < drawing->count; ++index) {
         const struct draw_command *command = &drawing->commands[index];
-        if (command->kind == DRAW_TRIANGLE) {
+        if (command->kind == DRAW_MESH) {
+            draw_mesh(drawing);
+        } else if (command->kind == DRAW_TRIANGLE) {
             draw_hardware_triangle(drawing, &command->triangle);
         } else if (command->kind == DRAW_CLEAR) {
             clear_hardware(drawing, command->line.color);
@@ -641,11 +663,11 @@ static void draw_objects(struct miga80_host_drawing *drawing, struct BitMap *bit
     ++drawing->objects.frames;
 }
 
-static void confirm_frame(struct miga80_host_drawing *drawing, int released_list)
+static void confirm_frame(struct miga80_host_drawing *drawing)
 {
     if (miga80_animation_frames(drawing->animation) == 1U) { sample_display(&drawing->video); }
     /* With early release the worker can already be building the next list. */
-    if (released_list || (drawing->surface.sprites != NULL && drawing->surface.sprites->count)) {
+    if (drawing->submitted_objects) {
         drawing->objects.last_q16 = miga80_animation_time(drawing->animation);
         if (drawing->objects.frames == 1U) {
             drawing->objects.first_q16 = drawing->objects.last_q16;
@@ -673,30 +695,29 @@ void miga80_host_object_benchmark(struct miga80_host_drawing *d,
     d->objects.bitmap_mem = TypeOfMem(back->Planes[0]) & mask;
 }
 
-static int poll_objects(struct miga80_host_drawing *drawing)
+#endif
+
+static int poll_display(struct miga80_host_drawing *drawing)
 {
     if (!drawing->awaiting_display) { return 1; }
     if (!miga80_animation_poll(drawing->animation)) { return 0; }
-    confirm_frame(drawing, 1);
+    confirm_frame(drawing);
     drawing->awaiting_display = 0;
     return 1;
 }
 
-static void drain_objects(struct miga80_host_drawing *drawing)
+static void drain_display(struct miga80_host_drawing *drawing)
 {
-    while (!poll_objects(drawing)) { Wait(miga80_animation_signals(drawing->animation)); }
+    while (!poll_display(drawing)) { Wait(miga80_animation_signals(drawing->animation)); }
 }
-#endif
 
 static int service_drawing(void *data, ULONG signals)
 {
     struct miga80_host_drawing *drawing = data;
     (void)signals;
-#ifdef MIGA80_OBJECT_BENCH
     /* Preserve a new request across partial replies. No commands, clears
      * or pointer swaps can run until both SafeMessage and DispMessage. */
-    if (!poll_objects(drawing)) { return 1; }
-#endif
+    if (!poll_display(drawing)) { return 1; }
     if (drawing->pending == 1U) {
         miga80_host_drawing_flush(drawing);
         drawing->pending = 0U;
@@ -742,10 +763,19 @@ static int service_drawing(void *data, ULONG signals)
         }
         back->stale = 0;
         draw_objects(drawing, bitmap, back);
+        drawing->submitted_objects = drawing->surface.sprites != NULL && drawing->surface.sprites->count;
         if (!miga80_animation_request(drawing->animation)) { return 0; }
+        /* Start the clock on a confirmed frame. From the second flip3 on,
+         * release CPU scratch only. All DMA writes have completed, and
+         * poll_display still guards both bitmap pointers. */
+        if (drawing->early_request && miga80_animation_frames(drawing->animation)) {
+            ++drawing->video.mesh_early;
+            drawing->awaiting_display = 1;
+            drawing->pending = 0U;
+            return 1;
+        }
 #ifdef MIGA80_OBJECT_BENCH
-        /* Only the benchmark opts in. Start time on a confirmed frame.
-         * The old list is fully consumed, including the last DMA write. */
+        /* Keep the OBJECTS timing experiment separate from flip3. */
         if (drawing->overlap && drawing->surface.layer == MIGA80_LAYER_OBJECTS &&
             drawing->surface.sprites != NULL && drawing->surface.sprites->count &&
             drawing->objects.frames > 1U && drawing->pf2 == PF2_SYNCED &&
@@ -767,7 +797,7 @@ static int service_drawing(void *data, ULONG signals)
         drawing->pending = 0U;
     }
     if (drawing->pending == 3U && miga80_animation_poll(drawing->animation)) {
-        confirm_frame(drawing, 0);
+        confirm_frame(drawing);
         drawing->pending = 0U;
     }
     return 1;
@@ -830,6 +860,64 @@ static void submit_text(void *owner, const struct miga80_draw_text *text)
     submit_owner_request(drawing, 5U);
 }
 
+int miga80_host_drawing_scene3(struct miga80_host_drawing *drawing)
+{
+    drawing->scene = AllocMem(sizeof(*drawing->scene), MEMF_PUBLIC);
+    if (!drawing->scene) { return 0; }
+    drawing->video.mesh_mem = TypeOfMem(drawing->scene) & (MEMF_CHIP | MEMF_FAST);
+    miga80_mesh3_init(drawing->scene);
+    return 1;
+}
+
+/* Entry points from drawing_bridge.S run on the generated program's stack. */
+void miga80_draw_view3(struct miga80_draw_surface *surface, int32_t focal, int32_t near_z, int32_t far_z)
+{
+    struct miga80_host_drawing *d = surface->owner;
+    miga80_mesh3_view(d->scene, focal, near_z, far_z);
+}
+
+void miga80_draw_pos3(struct miga80_draw_surface *surface, int32_t x, int32_t y, int32_t z)
+{
+    struct miga80_host_drawing *d = surface->owner;
+    miga80_mesh3_pos(d->scene, x, y, z);
+}
+
+void miga80_draw_rot3(struct miga80_draw_surface *surface, int32_t x, int32_t y, int32_t z)
+{
+    struct miga80_host_drawing *d = surface->owner;
+    miga80_mesh3_rot(d->scene, x, y, z);
+}
+
+void miga80_draw_light3(struct miga80_draw_surface *surface, int32_t x, int32_t y, int32_t z)
+{
+    struct miga80_host_drawing *d = surface->owner;
+    miga80_mesh3_light(d->scene, x, y, z);
+}
+
+void miga80_draw_draw3(struct miga80_draw_surface *surface, uint32_t id, uint32_t mode)
+{
+    struct miga80_host_drawing *d = surface->owner;
+    int zero_clear;
+    /* A second instance must consume the first one's rows before reuse. */
+    if (d->count && d->commands[0].kind == DRAW_MESH) { submit_owner_request(d, 1U); }
+    zero_clear = d->count == 1U && d->commands[0].kind == DRAW_CLEAR &&
+                 d->commands[0].line.color == 0U;
+    if (d->awaiting_display) { ++d->video.mesh_ahead; }
+    if (miga80_mesh3_draw(d->scene, surface, id, mode, zero_clear)) {
+        d->commands[0].kind = DRAW_MESH;
+    }
+    ++d->video.mesh_draws;
+    d->video.mesh_vertices += d->scene->vertex_count;
+}
+
+void miga80_draw_flip3(struct miga80_draw_surface *surface)
+{
+    struct miga80_host_drawing *d = surface->owner;
+    d->early_request = d->scene != NULL && FindTask(NULL) != d->owner;
+    miga80_draw_flip(surface);
+    d->early_request = 0;
+}
+
 int miga80_host_drawing_sprites(struct miga80_host_drawing *drawing, int animated)
 {
     drawing->surface.sprites = AllocMem(sizeof(*drawing->surface.sprites), MEMF_PUBLIC);
@@ -861,9 +949,7 @@ int miga80_host_drawing_animate(struct miga80_host_drawing *drawing,
 void miga80_host_drawing_finish(struct miga80_host_drawing *drawing, int keep_frame)
 {
     unsigned int plane;
-#ifdef MIGA80_OBJECT_BENCH
-    drain_objects(drawing);
-#endif
+    drain_display(drawing);
     if (keep_frame && drawing->surface.sprites != NULL && drawing->surface.sprites->count) {
         miga80_sprites_flatten(drawing->surface.sprites, drawing->surface.pixels);
         drawing->surface.sprites->count = 0U;
@@ -1011,6 +1097,7 @@ void miga80_host_drawing_destroy(struct miga80_host_drawing *drawing)
     if (drawing->triangle_mask != NULL) {
         FreeMem(drawing->triangle_mask, MIGA80_DRAW_PLANE_BYTES);
     }
+    if (drawing->scene != NULL) { FreeMem(drawing->scene, sizeof(*drawing->scene)); }
     if (drawing->cache != NULL) { FreeMem(drawing->cache, sizeof(*drawing->cache)); }
     if (drawing->surface.sprites != NULL) {
         FreeMem(drawing->surface.sprites, sizeof(*drawing->surface.sprites));

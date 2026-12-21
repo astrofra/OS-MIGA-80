@@ -290,6 +290,19 @@ static int emit_instruction(
                emit_u16(encoder, MIGA80_ABI_RUNTIME_LINE_END_HANDLER_OFFSET) &&
                emit_u16(encoder, UINT16_C(0x4e90)) &&
                emit_u16(encoder, UINT16_C(0x4fef)) && emit_u16(encoder, 20U);
+    case MIGA80_IR_CALL_VIEW3:
+    case MIGA80_IR_CALL_POS3:
+    case MIGA80_IR_CALL_ROT3:
+    case MIGA80_IR_CALL_LIGHT3:
+    case MIGA80_IR_CALL_DRAW3:
+    case MIGA80_IR_CALL_FLIP3: {
+        const enum miga80_value_opcode op = miga80_scene3_call(instruction->opcode);
+        const unsigned int count = miga80_value_call_arguments(op);
+        return (count < 3U || emit_u16(encoder, 0x241fU)) &&
+               (!count || (emit_u16(encoder, 0x221fU) && emit_u16(encoder, 0x201fU))) &&
+               emit_u16(encoder, 0x206dU) && emit_u16(encoder, miga80_value_call_offset(op)) &&
+               emit_u16(encoder, 0x4e90U);
+    }
     case MIGA80_IR_CALL_SGET:
     case MIGA80_IR_CALL_PAL:
     case MIGA80_IR_CALL_PALT:

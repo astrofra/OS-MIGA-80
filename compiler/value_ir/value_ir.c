@@ -1052,6 +1052,23 @@ static int lower_block_values(const struct miga80_ir_function *source,
                               instruction->column, diagnostic);
             if (value != MIGA80_INVALID_VALUE) { continue; }
             break;
+        case MIGA80_IR_CALL_VIEW3:
+        case MIGA80_IR_CALL_POS3:
+        case MIGA80_IR_CALL_ROT3:
+        case MIGA80_IR_CALL_LIGHT3:
+        case MIGA80_IR_CALL_DRAW3:
+        case MIGA80_IR_CALL_FLIP3: {
+            const enum miga80_value_opcode op = miga80_scene3_call(instruction->opcode);
+            const unsigned int count = miga80_value_call_arguments(op);
+            stack_size -= count;
+            value = add_value(result, MIGA80_TYPE_VOID, op,
+                count ? stack[stack_size] : MIGA80_INVALID_VALUE,
+                count ? stack[stack_size + 1U] : MIGA80_INVALID_VALUE,
+                0U, 0U, instruction->line, instruction->column, diagnostic);
+            if (value == MIGA80_INVALID_VALUE) { break; }
+            if (count == 3U) { result->values[value].third = stack[stack_size + 2U]; }
+            continue;
+        }
         case MIGA80_IR_CALL_SGET:
         case MIGA80_IR_CALL_PAL:
         case MIGA80_IR_CALL_PALT: {

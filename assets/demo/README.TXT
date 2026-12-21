@@ -12,7 +12,7 @@ Opening another file, F5 replay and ESC return never restart it.
 ESC or a left click skips the intro; CTRL-Q exits. NOSPLASH is available as
 a CLI option after the report path and optional BROWSE mode.
 
-The disk includes eight Lua demos.
+The disk includes nine Lua demos.
 
   default.lua       Mandelbrot fractal, chunky pixels.
   layers.lua        Lines and pixels on both playfields.
@@ -21,9 +21,11 @@ The disk includes eight Lua demos.
   cube-solid.lua    Ten-second solid cube with flat lighting, blitter.
   cube-solid-chunky.lua  Same solid cube, ASM spans and Kalms C2P.
   color-responses.lua    Palette and dithering study.
+  cornell.lua       Cornell Box, indexed 3D and a slow camera orbit.
   orbys.lua         Orbys by POD (2016), adapted with 64 masked BOBs.
 
-Orbys and both solid cubes play mods/93_10_12_A_SYNTH_1.mod via Paula and CIA.
+Cornell, Orbys and both solid cubes play mods/93_10_12_A_SYNTH_1.mod
+via Paula and CIA.
 The music stops when the demo ends or ESC is pressed.
 
 OPENING A DEMO

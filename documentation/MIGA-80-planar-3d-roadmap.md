@@ -1,6 +1,6 @@
 # Planar 3D on a stock Amiga 1200
 
-**Engineering roadmap · 2026-12-21 · baseline 0.4.1 (`f09ce25`) · updated for 0.4.4**
+**Engineering roadmap · 2026-12-21 · baseline 0.4.1 (`f09ce25`) · indexed renderer prototype**
 
 Build one indexed, flat-lit cube that reaches **25 distinct frames per second**
 with the MOD playing on a PAL 68EC020, 2 MiB of Chip RAM and no Fast RAM.
@@ -11,7 +11,9 @@ four-plane `PLANAR` layer. Keep `PIXEL` and `OBJECTS` available for overlays.
 **0.4.3 implements the direct fill experiment from step 4** on top of
 [deferred PF2 preservation](MIGA-80-drawing-primitives.md#planar-persistence-across-flips)
 from 0.4.2. The existing Lua cube now uses four descending fills per frame.
-The [indexed mesh API](#proposed-lua-contract) remains a proposal.
+The [indexed mesh API](#lua-contract) now runs on the target. The first
+[artwork](../assets/demo/cornell.lua) uses both playfields. See the
+[paired measurements](#cornell-box-first-pass) for the current gap to 25 fps.
 
 ## Step 1 results
 
@@ -232,7 +234,7 @@ work alone still exceeds the 40 ms target. Profile the span loop and clear
 schedule together before moving transforms into the native mesh renderer.
 Physical A1200 timing remains open.
 
-## Proposed Lua contract
+## Lua contract
 
 An indexed mesh is an immutable resource. Lua controls the instance, light
 and camera. The renderer owns the vertex and index buffers, scratch storage
@@ -251,33 +253,30 @@ function main(): void
     pos3(0.0, 0.0, 6.0)
     rot3(t*0.55+0.65, t*0.8, 0.0)
     draw3(cube, FLAT)
-    flip()
+    flip3()
     t = time()
   end
 end
 ```
 
-| Proposed call | Behavior |
+| Call | Behavior |
 | --- | --- |
-| `mesh("cube")` | Resolve a literal asset name at compile time. Validate and preload it before execution. Return a checked, run-local `u8` handle. |
-| `view3(focal, near, far)` | Use a centered perspective camera looking along +Z. Focal length is in pixels. Require positive near and a greater far distance. |
+| `mesh("cube")` | Resolve a built-in literal name at compile time to a `u8` handle. Unknown names fail compilation. Invalid handles and modes draw nothing. |
+| `view3(focal, near, far)` | Use a centered perspective camera looking along +Z. Focal length is in pixels. Focal range 1 to 1024, near at least 1/64, far beyond near. Invalid input preserves the previous view. |
 | `pos3(x,y,z)`, `rot3(rx,ry,rz)` | Replace translation and angles in radians. Rotate Y, then X, then Z, then translate. |
 | `light3(x,y,z)` | Set a camera-space vector toward the light. Its magnitude encodes intensity. |
 | `draw3(id, FLAT)` or `draw3(id, WIRE)` | Snapshot the current state and enqueue one ordered PLANAR draw. WIRE uses unique mesh edges without face diagonals. |
 | `cls(color)`, `flip()` | Keep their existing layer and publication semantics. A mesh never clears or presents implicitly. |
+| `flip3()` | Present both playfields. After the first confirmed frame the supervised worker can prepare the next frame before Intuition acknowledges the swap. Direct execution stays synchronous. |
 
-Use the same literal-resource approach as [MOD loading](MIGA-80-mod-playback.md).
-Start with these contiguous, zero-based buffers. Precompute face normals and
-deduplicate edges once during import. The first proposed layout takes 312
-bytes for the cube geometry before headers, materials and transformed scratch.
-
-| Buffer | Proposed record | Cube size |
-| --- | --- | ---: |
-| Positions | Three signed Q16.16 coordinates | 8 × 12 B |
-| Indices | One unsigned 16-bit vertex index | 24 × 2 B |
-| Faces | Four 16-bit fields for first index, vertex count, normal ID and material ID | 6 × 8 B |
-| Outward unit normals | Three signed Q16.16 components | 6 × 12 B |
-| Wire edges | Two unsigned 16-bit vertex indices | 12 × 4 B |
+The initial library lives in [mesh3.c](../src/graphics/mesh3.c). It uses
+signed 16-bit coordinates in units of 1/128, four byte-sized indices per
+quad, a constant ink or a signed normal axis, and explicit pairs of vertex
+indices for wire edges. The cube has eight shared vertices and twelve edges.
+Lua supplies Q16.16 values. The native kernel uses ten fractional bits for
+positions (translation limited to ±64), fourteen for rotation and lighting,
+and four for focal length. The light components clamp to ±1. The default
+view is (410, 1, 32) with the object at (0, 0, 6).
 
 A material selects a constant ink or an ordered ramp of PF2 indices plus
 an ambient term. For the cube, use indices 2 through 9 and ambient 0.2.
@@ -286,35 +285,58 @@ to [0,1], then choose `clamp(ceil(8 × intensity) - 1, 0, 7)` in the ramp.
 This preserves the sample's strict threshold comparisons. Shade once per
 face. The existing color response maps the resulting index to display RGB.
 
-Start with rigid transforms, convex faces, one opaque convex mesh and a
-zero background. Use checked Q16.16 arithmetic with widened intermediates.
-Transform each shared vertex once. Rotate precomputed normals, cull back
-faces, clip edges and polygons against near and far before dividing, then
-clip to the viewport. Define rounding at shared intersections once. Cache
-the projected vertex and reuse it across faces. Use explicit draw order
-between meshes. Intersecting solids need a separate visibility solution.
+Each draw transforms shared vertices once. The renderer clips convex
+faces and wire edges to the depth interval, projects new intersections,
+rejects reversed triangles, and clips raster work at the viewport. The
+Cornell geometry uses explicit painter order for a small camera orbit.
+There is no depth buffer or general hidden-surface solver. A zero PLANAR
+clear permits the worker to resolve rows in private memory. Other backgrounds
+use ordered primitives. Lua never receives a bitmap pointer.
 
-Keep calls within the [three-register ABI](MIGA-Lua-native-ABI-v0.md).
-Validate lengths, indices, winding, coordinate ranges, ramp entries and
-worst-case clipped output before starting the worker. Size the command,
-vertex and row-event pools at load time. Reject an oversized asset with
-its required bytes. Charge bounded native work against the execution
-budget and check for ESC between batches. Lua never receives a chip address.
+Future cartridge meshes need an importer that checks indices, winding,
+maximum clipped output and material ranges. Measure its memory limits and
+the cost of native calls against the execution budget before exposing that
+path. The current [three-register ABI](MIGA-Lua-native-ABI-v0.md) appends
+six service addresses at offsets 140 through 160 in the drawing context.
+
+## Cornell Box first pass
+
+The [Cornell reference](https://bowers.cornell.edu/cornell-box) uses a red
+left wall, green right wall, ceiling light and two blocks. The overlay
+credits the authors of the [1984 radiosity paper](https://dl.acm.org/doi/10.1145/964965.808601).
+The study uses flat inks for the walls, light, blocks and floor shadows.
+The camera orbit is the inverse of rotating the room around its centre
+before translating it down the view axis. Static PIXEL text needs a single
+conversion on each of the two animation buffers.
+
+The original 20-second experiment uses the same scene, MOD and PAL A1200
+settings in all four runs. Only the flip call and Fast RAM setting change.
+Each result is a single FS-UAE run at accuracy 1.
+
+| Memory | Blocking frames | Blocking fps | Early frames | Early fps | Preparations started before both replies |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 MiB Chip | 66 | 3.25 | 72 | 3.57 | 70 |
+| 2 MiB Chip + 4 MiB Fast | 92 | 4.58 | 105 | 5.21 | 103 |
+
+Every frame transformed 44 vertices, used one resolved batch, and caused
+zero PF2 preservation copies. Both runs converted PIXEL twice per program.
+The first flip starts the clock, the last submission is drained on exit.
+This measures overlap with display acknowledgement. All blits are complete
+before the swap request. Timings on a physical machine remain open.
 
 ## Scheduling one frame
 
 The CPU and blitter share Chip RAM with the display, Copper, hardware sprites
 and Paula. There is one 68020. Two Exec tasks give us supervision, while
 useful overlap comes from starting DMA and continuing independent CPU work.
-Keep that work in the drawing owner so an interrupted Lua worker never owns
-a live blit.
+Keep ownership of every live blit in the drawing owner. The worker can
+independently prepare transforms, clipping and colors in CPU memory.
 
 The [paired Orbys experiment](MIGA-80-orbys.md#comparaison-avec-et-sans-fast-ram)
 also found time between the buffer request and the two Intuition replies.
 Starting the next 64 projections in that interval raised the stock PAL
 emulator result from 12.32 to 16.40 frames/s. The drawing owner still
-finishes every blit before requesting the swap. For indexed 3D, test
-transforming vertices into a scratch buffer during that same interval.
+finishes every blit before requesting the swap. The indexed renderer now uses that interval for transforms and row events.
 Do not let the next raster pass touch either bitmap until both replies arrive.
 Keep this schedule opt-in while evaluating its effect on `time()` and music cues.
 
@@ -378,9 +400,9 @@ to the short transition windows in the existing takeover plan.
 | --- | --- | --- |
 | 1. Remove wasted traffic (0.4.2) | Defer PF2 preservation until a partial write or publication needs old pixels. Track the hidden bitmap as synchronized, modified or stale. | The cube performs zero preservation copies. Static PF2 survives PF1-only flips, partial writes, empty frames and the return to source. |
 | 2. Compare clear policies | Benchmark full clears, previous bounds per hidden buffer, and plane splits. Track the old object from the last use of that buffer, usually two flips ago. | No trails when an object moves, shrinks, vanishes or crosses a word boundary. Unknown contents or a background change trigger a full clear. |
-| 3. Prove geometry in native code | Load one indexed cube and render WIRE and FLAT via the existing rasterizer. Replay the same 250 input times with music independently clocked. | Eight vertex transforms at most per instance before clipping. Check near-plane crossings, shared edges, both windings, degeneracy and light thresholds. Account for every intentional difference from the Lua fixture. |
+| 3. Prove geometry in native code (prototype) | Load one indexed cube and render WIRE and FLAT via the existing rasterizer. Replay the same 250 input times with music independently clocked. | Eight vertex transforms at most per instance before clipping. Check near-plane crossings, shared edges, both windings, degeneracy and light thresholds. Account for every intentional difference from the Lua fixture. |
 | 4. Compare raster paths (in progress) | 0.4.3 implements resolved plane fills and overlaps clears with span preparation. Compare grouped face masks and CPU spans next. | Compare every PF2 pixel and untouched PF1 data. Keep frames 29 and 173 as regressions. Record setup, seeds, clears, waits and presentation in every result. |
-| 5. Expose Lua calls | Add typed intrinsics, resource validation, ABI bridges and an indexed version of the demo. Retain the original sample as the control. | Host, generated 68020 and FS-UAE agree. Test invalid handles, resource exhaustion, ESC during DMA, replays and controlled faults. |
+| 5. Expose Lua calls (prototype) | Typed intrinsics, built-in resources, ABI bridges and the Cornell demo are available. Retain the original sample as the control. | Host, generated 68020 and FS-UAE agree. Test invalid handles, resource exhaustion, ESC during DMA, replays and controlled faults. |
 | 6. Select a schedule | Run the wire cube, lit cube, the same mesh at several projected sizes, and a mixed PF1 HUD with the MOD. Test sparse and overlapping geometry separately. | Publish distributions and the supported workload on a physical stock PAL A1200. Keep Fast RAM results separate. |
 
 Record vertices transformed, faces rejected, clipped primitives, row events,

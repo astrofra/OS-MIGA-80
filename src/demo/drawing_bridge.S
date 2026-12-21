@@ -127,24 +127,32 @@ _miga80_runtime_print_end:
         addq.l #8,%a7
         rts
 
-        /* Sprite services share the same two/three-register calling convention. */
-        .macro  sprite_service name, count
+        /* Drawing services take the surface followed by zero, two or three arguments. */
+        .macro  drawing_service name, count
         .globl  _miga80_runtime_\name
 _miga80_runtime_\name:
         .if     \count == 3
         move.l  %d2,-(%a7)
         .endif
+        .if     \count >= 2
         move.l  %d1,-(%a7)
         move.l  %d0,-(%a7)
+        .endif
         move.l  MIGA80_ABI_RUNTIME_DRAWING_STATE_OFFSET(%a5),-(%a7)
         jsr     _miga80_draw_\name
         lea     (4+4*\count)(%a7),%a7
         rts
         .endm
-        sprite_service sget, 2
-        sprite_service sset, 3
-        sprite_service pal, 2
-        sprite_service palt, 2
-        sprite_service spr_flags, 2
-        sprite_service spr_size, 2
-        sprite_service spr, 3
+        drawing_service sget, 2
+        drawing_service sset, 3
+        drawing_service pal, 2
+        drawing_service palt, 2
+        drawing_service spr_flags, 2
+        drawing_service spr_size, 2
+        drawing_service spr, 3
+        drawing_service view3, 3
+        drawing_service pos3, 3
+        drawing_service rot3, 3
+        drawing_service light3, 3
+        drawing_service draw3, 2
+        drawing_service flip3, 0

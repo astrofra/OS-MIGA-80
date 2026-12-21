@@ -328,16 +328,18 @@ static int validate_value_function(
             const unsigned int count = miga80_value_call_arguments(value->opcode);
             const enum miga80_value_opcode op = value->opcode;
             const int indexed = op == MIGA80_VALUE_CALL_SPR || op == MIGA80_VALUE_CALL_PRINT_START;
-            const int pair = op == MIGA80_VALUE_CALL_PAL || op == MIGA80_VALUE_CALL_SPR_SIZE;
+            const int vector = op >= MIGA80_VALUE_CALL_VIEW3 && op <= MIGA80_VALUE_CALL_LIGHT3;
+            const int pair = op == MIGA80_VALUE_CALL_PAL || op == MIGA80_VALUE_CALL_SPR_SIZE ||
+                op == MIGA80_VALUE_CALL_DRAW3;
             const enum miga80_type first = op == MIGA80_VALUE_CALL_SPR_FLAGS ? MIGA80_TYPE_BOOL :
-                op == MIGA80_VALUE_CALL_SIN || op == MIGA80_VALUE_CALL_COS ? MIGA80_TYPE_FIX :
+                vector || op == MIGA80_VALUE_CALL_SIN || op == MIGA80_VALUE_CALL_COS ? MIGA80_TYPE_FIX :
                 count == 1U || indexed || pair || op == MIGA80_VALUE_CALL_PALT ? MIGA80_TYPE_U8 : MIGA80_TYPE_I32;
-            const enum miga80_type second = op == MIGA80_VALUE_CALL_SPR_FLAGS ||
+            const enum miga80_type second = vector ? MIGA80_TYPE_FIX : op == MIGA80_VALUE_CALL_SPR_FLAGS ||
                 op == MIGA80_VALUE_CALL_PALT ? MIGA80_TYPE_BOOL : pair ? MIGA80_TYPE_U8 : MIGA80_TYPE_I32;
             if ((count > 0U && function->values[value->left].type != first) ||
                 (count >= 2U && function->values[value->right].type != second) ||
                 (count == 3U && function->values[value->third].type !=
-                    (indexed ? MIGA80_TYPE_I32 : MIGA80_TYPE_U8))) {
+                    (vector ? MIGA80_TYPE_FIX : indexed ? MIGA80_TYPE_I32 : MIGA80_TYPE_U8))) {
                 return fail(diagnostic, value->line, value->column,
                             "invalid O1 drawing call");
             }

@@ -149,6 +149,14 @@ case "$MIGA80_MODE" in
       *) printf 'Unknown object schedule %s\n' "$MIGA80_OBJECT_SCHEDULE" >&2; exit 1 ;;
     esac
     ;;
+  CORNELL|CORNELL-SYNC)
+    source_file=cornell.lua
+    if [ "$MIGA80_MODE" = CORNELL-SYNC ]; then
+      source_file=cornell-sync.lua
+      xdftool -f "$MIGA80_RUN_ADF" write "${MIGA80_EXPECTED%.txt}.lua" "demos/$source_file"
+    fi
+    printf 'SYS:MIGA80 SYS:demos/%s SYS:BOOTED.TXT PLAY\n' "$source_file" >"$MIGA80_TEST_STARTUP"
+    ;;
   LINES-PIXEL|LINES-PLANAR)
     xdftool -f "$MIGA80_RUN_ADF" write "${MIGA80_EXPECTED%.txt}.lua" demos/lines.lua
     printf '%s\n' 'SYS:MIGA80 SYS:demos/lines.lua SYS:BOOTED.TXT AUTORUN' \
@@ -263,7 +271,7 @@ for ((second = 0; second < MIGA80_TIMEOUT_SECONDS; ++second)); do
            /usr/bin/grep -Eq '^result=(pass|fail)$'; then
         break
       fi
-    elif [[ "$MIGA80_MODE" = AUTORUN* || "$MIGA80_MODE" = ORBYS || "$MIGA80_MODE" = LINES-* ]]; then
+    elif [[ "$MIGA80_MODE" = AUTORUN* || "$MIGA80_MODE" = ORBYS || "$MIGA80_MODE" = CORNELL* || "$MIGA80_MODE" = LINES-* ]]; then
       if /usr/bin/grep -Eq '^(miga80_source_view_report=2|result=fail)$' \
            "$MIGA80_CANDIDATE_REPORT" &&
          /usr/bin/tail -n 1 "$MIGA80_CANDIDATE_REPORT" |
@@ -289,7 +297,7 @@ if ! xdftool "$MIGA80_RUN_ADF" read BOOTED.TXT "$MIGA80_REPORT" \
   exit 1
 fi
 
-if [[ "$MIGA80_MODE" = ORBYS || "$MIGA80_MODE" = LINES-* ]]; then
+if [[ "$MIGA80_MODE" = ORBYS || "$MIGA80_MODE" = CORNELL* || "$MIGA80_MODE" = LINES-* ]]; then
   name=$(printf '%s' "$MIGA80_MODE" | tr '[:upper:]' '[:lower:]')
   /bin/cp "$MIGA80_REPORT" "$MIGA80_OUTPUT/reports/$name-fs-uae.txt"
   python3 - "$MIGA80_REPORT" "$MIGA80_EXPECTED" "$MIGA80_MODE" <<'PY_ORBYS'
@@ -325,7 +333,19 @@ if int(amiga["blitter_batches"]):
 frames, seconds = int(amiga["frames"]), int(amiga["elapsed_q16"]) / 65536
 lines, conversions = int(amiga["planar_lines"]), int(amiga["c2p_calls"])
 copies, discards = int(amiga["pf2_copies"]), int(amiga["pf2_discards"])
-if mode == "ORBYS":
+if mode.startswith("CORNELL"):
+    assert frames >= 3 and 20 <= seconds < 21, amiga
+    assert 990 <= int(amiga["music_ticks"]) < 1070, amiga
+    assert lines == 0 and conversions == 2, amiga
+    assert copies == 0 and discards == frames - 1, amiga
+    assert int(amiga["mesh_draws"]) == int(amiga["mesh_batches"]) == frames, amiga
+    assert int(amiga["mesh_vertices"]) == 44 * frames, amiga
+    early, ahead = int(amiga["mesh_early"]), int(amiga["mesh_ahead"])
+    assert early == (frames - 1 if mode == "CORNELL" else 0), amiga
+    assert 0 < ahead <= frames - 2 if early else ahead == 0, amiga
+    print(f"PASS  {ahead} preparations started before display acknowledgement, "
+          f"{frames} resolved meshes and just two PF1 conversions")
+elif mode == "ORBYS":
     # Only the mountain background and its replacement need both bitmaps.
     assert copies == 2 and discards > 0, amiga
     assert 3000 <= int(amiga["music_ticks"]) < 3120, amiga

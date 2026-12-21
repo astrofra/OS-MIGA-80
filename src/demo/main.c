@@ -199,6 +199,18 @@ typedef char drawing_context_layout_check[
         MIGA80_ABI_RUNTIME_SPR_SIZE_HANDLER_OFFSET &&
     offsetof(struct miga80_drawing_context, spr_handler) ==
         MIGA80_ABI_RUNTIME_SPR_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, view3_handler) ==
+        MIGA80_ABI_RUNTIME_VIEW3_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, pos3_handler) ==
+        MIGA80_ABI_RUNTIME_POS3_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, rot3_handler) ==
+        MIGA80_ABI_RUNTIME_ROT3_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, light3_handler) ==
+        MIGA80_ABI_RUNTIME_LIGHT3_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, draw3_handler) ==
+        MIGA80_ABI_RUNTIME_DRAW3_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, flip3_handler) ==
+        MIGA80_ABI_RUNTIME_FLIP3_HANDLER_OFFSET &&
     offsetof(struct miga80_draw_surface, layer) == 0U &&
     offsetof(struct miga80_draw_surface, pixel_written) == 4U ? 1 : -1];
 
@@ -225,6 +237,12 @@ extern void miga80_runtime_palt(void);
 extern void miga80_runtime_spr_flags(void);
 extern void miga80_runtime_spr_size(void);
 extern void miga80_runtime_spr(void);
+extern void miga80_runtime_view3(void);
+extern void miga80_runtime_pos3(void);
+extern void miga80_runtime_rot3(void);
+extern void miga80_runtime_light3(void);
+extern void miga80_runtime_draw3(void);
+extern void miga80_runtime_flip3(void);
 extern void miga80_runtime_fault(void);
 extern void miga80_runtime_test_fault(void);
 extern void miga80_runtime_test_stall(void);
@@ -531,6 +549,15 @@ static int write_run_report(const char *path, const struct Miga80SourceViewMetri
             write_text(output, "\nmouse_restored=") && write_decimal(output, last_mouse.restored) &&
             write_text(output, "\nblitter_batches=") && write_decimal(output, last_video.batches) &&
             write_text(output, "\n");
+        if (last_video.mesh_draws) {
+            success = success && write_text(output, "mesh_draws=") && write_decimal(output, last_video.mesh_draws) &&
+                write_text(output, "\nmesh_vertices=") && write_decimal(output, last_video.mesh_vertices) &&
+                write_text(output, "\nmesh_batches=") && write_decimal(output, last_video.mesh_batches) &&
+                write_text(output, "\nmesh_early=") && write_decimal(output, last_video.mesh_early) &&
+                write_text(output, "\nmesh_ahead=") && write_decimal(output, last_video.mesh_ahead) &&
+                write_text(output, "\nmesh_mem=") && write_decimal(output, last_video.mesh_mem) &&
+                write_text(output, "\n");
+        }
         if (last_video.batches != 0U) {
             success = success && write_text(output, "blit_dma_always=") && write_hex32(output, last_video.dma_always) &&
                 write_text(output, "\nblit_dma_seen=") && write_hex32(output, last_video.dma_seen) &&
@@ -1604,14 +1631,22 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
     }
     {
         unsigned int value;
-        int animated = 0, sprites = 0;
+        int animated = 0, sprites = 0, scene3 = 0;
         for (value = 0U; value < value_ir->value_count; ++value) {
+            if (value_ir->values[value].live &&
+                value_ir->values[value].opcode >= MIGA80_VALUE_CALL_VIEW3 &&
+                value_ir->values[value].opcode <= MIGA80_VALUE_CALL_DRAW3) { scene3 = 1; }
             if (value_ir->values[value].live &&
                 value_ir->values[value].opcode >= MIGA80_VALUE_CALL_SGET &&
                 value_ir->values[value].opcode <= MIGA80_VALUE_CALL_SPR) { sprites = 1; }
             if (value_ir->values[value].live &&
                 (value_ir->values[value].opcode == MIGA80_VALUE_CALL_FLIP ||
+                 value_ir->values[value].opcode == MIGA80_VALUE_CALL_FLIP3 ||
                  value_ir->values[value].opcode == MIGA80_VALUE_CALL_TIME)) { animated = 1; }
+        }
+        if (scene3 && !miga80_host_drawing_scene3(drawing)) {
+            failure = "scene3_memory";
+            goto cleanup;
         }
         if (sprites && !miga80_host_drawing_sprites(drawing, animated)) {
             failure = "sprite_memory";
@@ -1651,6 +1686,12 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
     last_drawing_context.spr_flags_handler = (uint32_t)(uintptr_t)miga80_runtime_spr_flags;
     last_drawing_context.spr_size_handler = (uint32_t)(uintptr_t)miga80_runtime_spr_size;
     last_drawing_context.spr_handler = (uint32_t)(uintptr_t)miga80_runtime_spr;
+    last_drawing_context.view3_handler = (uint32_t)(uintptr_t)miga80_runtime_view3;
+    last_drawing_context.pos3_handler = (uint32_t)(uintptr_t)miga80_runtime_pos3;
+    last_drawing_context.rot3_handler = (uint32_t)(uintptr_t)miga80_runtime_rot3;
+    last_drawing_context.light3_handler = (uint32_t)(uintptr_t)miga80_runtime_light3;
+    last_drawing_context.draw3_handler = (uint32_t)(uintptr_t)miga80_runtime_draw3;
+    last_drawing_context.flip3_handler = (uint32_t)(uintptr_t)miga80_runtime_flip3;
     last_runtime.fault_handler = (uint32_t)(uintptr_t)miga80_runtime_fault;
     last_runtime.pset_handler = (uint32_t)(uintptr_t)(test_stalled_service
                                     ? miga80_runtime_test_stall
@@ -2696,7 +2737,7 @@ static int run_browser_regression(struct Screen *screen, uint8_t *chunky,
     const struct Miga80SourceViewMetrics *metrics)
 {
     static const char *const demos[] = {
-        "color-responses.lua", "cube-chunky.lua", "cube-solid-chunky.lua",
+        "color-responses.lua", "cornell.lua", "cube-chunky.lua", "cube-solid-chunky.lua",
         "cube-solid.lua", "cube.lua", "default.lua", "layers.lua", "orbys.lua"
     };
     const int demo_count = (int)(sizeof(demos) / sizeof(demos[0]));
@@ -2742,7 +2783,7 @@ static int run_browser_regression(struct Screen *screen, uint8_t *chunky,
     BROWSER_CHECK("different_row_not_double_click", BROWSER_CLICK(40, 60, 10U, 100000U) == 0 &&
         ui.browsing && ui.picker.selected == 1);
     BROWSER_CHECK("double_click_load", BROWSER_CLICK(40, 60, 10U, 200000U) == 0 &&
-        !ui.browsing && strcmp(ui.source_path, "SYS:demos/cube-chunky.lua") == 0 &&
+        !ui.browsing && strcmp(ui.source_path, "SYS:demos/cornell.lua") == 0 &&
         ui.metrics.source_checksum != metrics->source_checksum && verify_source_view(screen, chunky));
     /* Every shipped demo loads through the real dispatcher; loading never runs it. */
     for (i = 0; i < demo_count; ++i) {

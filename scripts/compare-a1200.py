@@ -10,6 +10,8 @@ import subprocess
 
 SMOKE = Path("tests/smoke/source-view-adf")
 CASES = {
+    "cornell-sync": ("CORNELL-SYNC", "cornell-sync"),
+    "cornell": ("CORNELL", "cornell"),
     "orbys": ("ORBYS", "orbys"),
     "overlap": ("ORBYS", "orbys"),
     "graphics": ("GRAPHICSTEST", "graphics"),
@@ -23,7 +25,14 @@ CASES = {
 
 
 def prepare(name, encoder, root):
-    if name == "orbys":
+    if name.startswith("cornell"):
+        source = Path("assets/demo/cornell.lua")
+        if name == "cornell-sync":
+            text = source.read_text()
+            assert text.count("flip3()") == 1
+            source = root / (name + ".lua")
+            source.write_text(text.replace("flip3()", "flip()"))
+    elif name == "orbys":
         source = Path("assets/demo/orbys.lua")
     elif name.startswith("lines-"):
         source = root / (name + ".lua")
@@ -59,13 +68,18 @@ def measure(scene, fast, disk, expected, root):
         print(f"PASS  overlap readback with {fast} KiB Fast", flush=True)
         return dict(fast_kib=fast, report=str(raw), readback="pass")
     report = {"CUBETEST": "cube", "CUBEPIXELTEST": "cube-chunky"}.get(mode, mode)
-    if mode.startswith(("LINES-", "ORBYS")):
+    if mode.startswith(("LINES-", "ORBYS", "CORNELL")):
         report = mode.lower()
     raw = out / "reports" / (report + "-fs-uae.txt")
     v = dict(line.split("=", 1) for line in raw.read_text().splitlines())
     fps = int(v["frames"]) * 65536 / int(v["elapsed_q16"])
     data = dict(fast_kib=fast, report=str(raw), frames=int(v["frames"]),
                 elapsed_q16=int(v["elapsed_q16"]), fps=fps)
+    if mode.startswith("CORNELL"):
+        if int(v["mesh_mem"]) != (4 if fast else 2):
+            raise RuntimeError(f"Unexpected geometry memory in {raw}")
+        data.update(early=int(v["mesh_early"]), ahead=int(v["mesh_ahead"]),
+                    batches=int(v["mesh_batches"]), code=v["encoded_checksum"])
     if mode == "ORBYS":
         # Exec TypeOfMem returns MEMF_CHIP=2 or MEMF_FAST=4 after masking.
         for key in ("code_mem", "stack_mem", "sheet_mem", "cache_mem", "bitmap_mem"):

@@ -608,6 +608,20 @@ int miga80_emit_gnu_m68k(FILE *output,
                 MIGA80_ABI_RUNTIME_LINE_START_HANDLER_OFFSET,
                 MIGA80_ABI_RUNTIME_LINE_END_HANDLER_OFFSET);
             break;
+        case MIGA80_IR_CALL_VIEW3:
+        case MIGA80_IR_CALL_POS3:
+        case MIGA80_IR_CALL_ROT3:
+        case MIGA80_IR_CALL_LIGHT3:
+        case MIGA80_IR_CALL_DRAW3:
+        case MIGA80_IR_CALL_FLIP3: {
+            const enum miga80_value_opcode op = miga80_scene3_call(instruction->opcode);
+            const unsigned int count = miga80_value_call_arguments(op);
+            success = (count < 3U || output_line(output, "        move.l  (%%a7)+,%%d2\n")) &&
+                (!count || output_line(output, "        move.l  (%%a7)+,%%d1\n        move.l  (%%a7)+,%%d0\n")) &&
+                output_line(output, "        movea.l %u(%%a5),%%a0\n        jsr     (%%a0)\n",
+                            miga80_value_call_offset(op));
+            break;
+        }
         case MIGA80_IR_CALL_SGET:
         case MIGA80_IR_CALL_PAL:
         case MIGA80_IR_CALL_PALT:

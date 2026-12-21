@@ -14,6 +14,7 @@ enum miga80_c2p_backend {
 };
 struct miga80_video_stats {
     ULONG batches;
+    ULONG mesh_draws, mesh_vertices, mesh_batches, mesh_early, mesh_ahead, mesh_mem;
     ULONG pf2_copies, pf2_discards;
     ULONG xor_batches, xor_words, xor_mask_words, masked_words;
     ULONG xor_hz, xor_prepare_ticks, xor_seed_ticks, xor_fill_ticks;
@@ -32,6 +33,7 @@ struct miga80_object_stats {
 void miga80_host_object_benchmark(struct miga80_host_drawing *drawing,
     APTR code, APTR stack, int overlap);
 #endif
+int miga80_host_drawing_scene3(struct miga80_host_drawing *drawing);
 int miga80_host_drawing_sprites(struct miga80_host_drawing *drawing, int animated);
 void miga80_host_object_stats(struct miga80_host_drawing *drawing,
     struct miga80_object_stats *stats);

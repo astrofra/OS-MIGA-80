@@ -36,6 +36,15 @@ static void trace_value(uint32_t value)
     trace = ((trace << 5) | (trace >> 27)) ^ value;
 }
 
+static int oracle_scene3(void *context, enum miga80_ir_opcode op, const uint32_t *args)
+{
+    unsigned int i, count = op == MIGA80_IR_CALL_FLIP3 ? 0U : op == MIGA80_IR_CALL_DRAW3 ? 2U : 3U;
+    (void)context;
+    trace_value(140U + 4U * (op - MIGA80_IR_CALL_VIEW3));
+    for (i = 0; i < count; ++i) { trace_value(args[i]); }
+    return 1;
+}
+
 static int oracle_pset(void *context, uint32_t x, uint32_t y, uint32_t color)
 {
     trace_value(4U); trace_value(x); trace_value(y); trace_value(color);
@@ -260,6 +269,13 @@ static void rejection_tests(void)
     static const char *const invalid[] = {
         "function main(): void layer(1) end",
         "function main(): void layer(OBJECT) end",
+        "function main(): void local m:u8=mesh(\"missing\") end",
+        "function main(): void local m:u8=mesh(0) end",
+        "function main(): void view3(1.0,0.125,true) end",
+        "function main(): void pos3(1.0,2.0) end",
+        "function main(): void draw3(false,FLAT) end",
+        "function main(): void draw3(mesh(\"cube\"),256) end",
+        "function main(): void flip3(1) end",
         "function main(): void spr(0,1) end",
         "function main(): void spr(0,1,2,3,4,0,false) end",
         "function main(): void spr(256,0,0) end",
@@ -369,7 +385,7 @@ int main(int argc, char **argv)
         .context = &surface, .pset = oracle_pset, .layer = oracle_layer,
         .line = oracle_line, .tri = oracle_tri, .cls = oracle_cls, .flip = oracle_flip,
         .sget = oracle_sget, .sset = oracle_sset, .pal = oracle_pal,
-        .palt = oracle_palt, .spr = oracle_spr, .print = oracle_glyph
+        .palt = oracle_palt, .spr = oracle_spr, .print = oracle_glyph, .scene3 = oracle_scene3
     };
     uint8_t code[4096];
     char source[4097];
