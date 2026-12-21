@@ -543,7 +543,9 @@ inspect: $(AMIGA_PROGRAM)
 
 vamos-test: $(AMIGA_PROGRAM)
 	@mkdir -p $(REPORT_DIR)
-	PATH="$(MIGA80_PIPX_BIN):$$PATH" vamos -C 20 $(AMIGA_PROGRAM) >$(REPORT_DIR)/miga80-vamos.txt
+	# Keep RAM: separate from compiler-amiga-test during parallel builds.
+	PATH="$(MIGA80_PIPX_BIN):$$PATH" vamos --vols-base-dir "$(abspath $(HOST_BUILD_DIR)/vamos-smoke)" \
+		-C 20 $(AMIGA_PROGRAM) >$(REPORT_DIR)/miga80-vamos.txt
 	diff -u tests/smoke/hosted-bootstrap/expected.txt $(REPORT_DIR)/miga80-vamos.txt
 
 run: stage
