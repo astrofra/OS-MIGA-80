@@ -352,6 +352,22 @@ assert int(values["pf2_copies"]) == 0, s
 assert int(values["pf2_discards"]) == (0 if pixel else int(values["frames"]) - 1), s
 print(f"PASS  {values['frames']} frames, zero PF2 copies, {values['pf2_discards']} superseded copies")
 assert 10 * 65536 <= int(values.get('elapsed_q16', '0')) < 11 * 65536, s
+if sys.argv[3] == 'SOLIDTEST':
+    count = int(values['frames'])
+    assert int(values['xor_batches']) == count and int(values['masked_words']) == 0, s
+    before = int(values['xor_mask_words']) * 30 / (1024 * count)
+    after = int(values['xor_words']) * 16 / (1024 * count)
+    assert 0 < after <= 64 and after < before, s
+    print(f"PASS  {count * 65536 / int(values['elapsed_q16']):.2f} fps, "
+          f"4 XOR fills/frame, face DMA payload {after:.2f} KiB/frame "
+          f"({before:.2f} with masks for the same poses)")
+    hz = int(values['xor_hz'])
+    assert hz > 0, s
+    ms = [int(values[f'xor_{name}_ticks']) * 1000 / (hz * count)
+          for name in ('prepare', 'seed', 'fill')]
+    assert min(ms) > 0, s
+    print(f"PASS  mean {sum(ms):.2f} ms/frame, clear + spans {ms[0]:.2f}, "
+          f"seeds {ms[1]:.2f}, four fills {ms[2]:.2f}")
 if sys.argv[3] in ('SOLIDTEST', 'SOLIDPIXELTEST'):
     assert 490 <= int(values['music_ticks']) <= 550, s
     assert 80 <= int(values['music_position']) <= 92, s
@@ -377,7 +393,7 @@ if sys.argv[3] in ('CUBEPIXELTEST', 'SOLIDPIXELTEST'):
     }, indent=2) + '\n')
 p.write_text(''.join(line + '\n' for line in s.splitlines()
                      if not line.startswith(('frames=', 'pf2_copies=', 'pf2_discards=', 'elapsed_q16=',
-                                             'c2p_backend=', 'sample0_', 'sample1_', 'music_'))))
+                                             'xor_', 'masked_words=', 'c2p_backend=', 'sample0_', 'sample1_', 'music_'))))
 PY_CHECK
 fi
 if ! /usr/bin/diff -u "$MIGA80_EXPECTED" "$MIGA80_REPORT"; then

@@ -1,34 +1,36 @@
 #include "graphics/drawing.h"
 #include <string.h>
 
-/* Exact rational DDA: only edge setup divides; each row uses additions.
- * ceil(x(y + 1/2) - 1/2) gives shared edges identical pixel-center coverage. */
-static void edge(struct miga80_draw_spans *spans,
-    int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+struct point { int32_t x, y; };
+
+/* Sorted endpoints. Write one side directly, so no row initialization or
+ * per-pixel min/max reads are needed. At y = y0 + k the boundary is
+ * x0 + floor((dx * (2*k + 1) + dy - 1) / (2*dy)). This is exactly
+ * ceil(x(y + 1/2) - 1/2), including ties and negative slopes. */
+static void edge(int16_t *side, struct point a, struct point b)
 {
     int32_t dx, dy, first, last, denominator, x, remainder, step, extra, y;
-    int64_t numerator, quotient;
-    if (y0 > y1) {
-        int32_t t = x0; x0 = x1; x1 = t;
-        t = y0; y0 = y1; y1 = t;
-    }
-    if (y0 == y1 || y1 <= 0 || y0 >= 256) { return; }
-    dx = x1 - x0; dy = y1 - y0;
-    first = y0 < 0 ? 0 : y0; last = y1 > 256 ? 256 : y1;
+    if (a.y == b.y || b.y <= 0 || a.y >= 256) { return; }
+    dx = b.x - a.x; dy = b.y - a.y;
+    first = a.y < 0 ? 0 : a.y; last = b.y > 256 ? 256 : b.y;
     denominator = 2 * dy;
-    numerator = (int64_t)dx * (2 * (first - y0) + 1) - dy;
-    quotient = numerator / denominator;
-    remainder = (int32_t)(numerator % denominator);
-    if (remainder < 0) { --quotient; remainder += denominator; }
-    x = x0 + (int32_t)quotient;
+    if (a.y >= 0) {
+        /* No top clipping. A native 32-bit divide yields both results. */
+        int32_t numerator = dx + dy - 1;
+        x = a.x + numerator / denominator;
+        remainder = numerator % denominator;
+    } else {
+        /* Only the skip to the first visible row can overflow 32 bits. */
+        int64_t numerator = (int64_t)dx * (1 - 2 * a.y) + dy - 1;
+        int32_t quotient = (int32_t)(numerator / denominator);
+        x = a.x + quotient;
+        remainder = (int32_t)(numerator - (int64_t)quotient * denominator);
+    }
+    if (remainder < 0) { --x; remainder += denominator; }
     step = dx / dy; extra = 2 * (dx % dy);
     if (extra < 0) { --step; extra += denominator; }
     for (y = first; y < last; ++y) {
-        int32_t boundary = x + (remainder != 0);
-        if (boundary < 0) { boundary = 0; }
-        if (boundary > 256) { boundary = 256; }
-        if (boundary < spans->left[y]) { spans->left[y] = (int16_t)boundary; }
-        if (boundary > spans->right[y]) { spans->right[y] = (int16_t)boundary; }
+        side[y] = (int16_t)(x < 0 ? 0 : x > 256 ? 256 : x);
         x += step; remainder += extra;
         if (remainder >= denominator) { remainder -= denominator; ++x; }
     }
@@ -37,25 +39,37 @@ static void edge(struct miga80_draw_spans *spans,
 int miga80_draw_triangle_spans(struct miga80_draw_spans *spans,
     const struct miga80_draw_triangle *t)
 {
-    unsigned int y;
-    /* A bounded signed-16 coordinate domain keeps all setup arithmetic safe.
-     * Coordinates outside this domain and invalid colors are rejected. */
+    struct point a = {t->x0, t->y0}, b = {t->x1, t->y1}, c = {t->x2, t->y2}, tmp;
+    int16_t *long_side, *short_side;
+    int64_t area;
+    int32_t y, last;
+    /* A bounded signed-16 coordinate domain keeps all setup arithmetic safe. */
     if (t->color > 15U || t->x0 < -32768 || t->x0 > 32767 ||
         t->y0 < -32768 || t->y0 > 32767 || t->x1 < -32768 || t->x1 > 32767 ||
         t->y1 < -32768 || t->y1 > 32767 || t->x2 < -32768 || t->x2 > 32767 ||
         t->y2 < -32768 || t->y2 > 32767) { return 0; }
+    if (a.y > b.y) { tmp = a; a = b; b = tmp; }
+    if (b.y > c.y) { tmp = b; b = c; c = tmp; }
+    if (a.y > b.y) { tmp = a; a = b; b = tmp; }
+    if (c.y <= 0 || a.y >= 256) { return 0; }
+    area = (int64_t)(b.x - a.x) * (c.y - a.y) - (int64_t)(c.x - a.x) * (b.y - a.y);
+    if (!area) { return 0; }
+    long_side = area > 0 ? spans->left : spans->right;
+    short_side = area > 0 ? spans->right : spans->left;
+    edge(long_side, a, c);
+    edge(short_side, a, b);
+    edge(short_side, b, c);
+
     spans->top = 256U; spans->bottom = 0U;
     spans->min_x = 256U; spans->max_x = 0U;
-    for (y = 0U; y < 256U; ++y) { spans->left[y] = 256; spans->right[y] = 0; }
-    edge(spans, t->x0, t->y0, t->x1, t->y1);
-    edge(spans, t->x1, t->y1, t->x2, t->y2);
-    edge(spans, t->x2, t->y2, t->x0, t->y0);
-    for (y = 0U; y < 256U; ++y) {
-        if (spans->left[y] < spans->right[y]) {
+    last = c.y > 256 ? 256 : c.y;
+    for (y = a.y < 0 ? 0 : a.y; y < last; ++y) {
+        int16_t left = spans->left[y], right = spans->right[y];
+        if (left < right) {
             if (spans->top == 256U) { spans->top = (uint16_t)y; }
-            spans->bottom = (uint16_t)(y + 1U);
-            if (spans->left[y] < spans->min_x) { spans->min_x = (uint16_t)spans->left[y]; }
-            if (spans->right[y] > spans->max_x) { spans->max_x = (uint16_t)spans->right[y]; }
+            spans->bottom = (uint16_t)(y + 1);
+            if (left < spans->min_x) { spans->min_x = (uint16_t)left; }
+            if (right > spans->max_x) { spans->max_x = (uint16_t)right; }
         } else { spans->left[y] = spans->right[y] = 0; }
     }
     return spans->top < spans->bottom;

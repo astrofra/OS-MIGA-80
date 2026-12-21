@@ -15,6 +15,7 @@
 #include <proto/timer.h>
 
 #include "demo/drawing_host.h"
+#include "graphics/planar_fill.h"
 #include "graphics/sprites.h"
 #include "demo/animation.h"
 #include "compiler/frontend/frontend.h"
@@ -291,18 +292,89 @@ static void draw_hardware_line(struct miga80_host_drawing *drawing,
     ++drawing->lines;
 }
 
+static void clear_plane(UBYTE *plane, ULONG set)
+{
+    wait_blitter();
+    draw_custom->bltcon0 = DEST | (set ? 0xffU : 0U);
+    draw_custom->bltcon1 = 0U;
+    draw_custom->bltafwm = draw_custom->bltalwm = 0xffffU;
+    draw_custom->bltdmod = 0U;
+    draw_custom->bltdpt = plane;
+    draw_custom->bltsize = (256U << 6) | 16U;
+}
+
 static void clear_hardware(struct miga80_host_drawing *drawing, ULONG color)
 {
     unsigned int plane;
     for (plane = 0U; plane < 4U; ++plane) {
-        wait_blitter();
-        draw_custom->bltcon0 = DEST | ((color & (1U << plane)) != 0U ? 0xffU : 0U);
-        draw_custom->bltcon1 = 0U;
-        draw_custom->bltafwm = draw_custom->bltalwm = 0xffffU;
-        draw_custom->bltdmod = 0U;
-        draw_custom->bltdpt = drawing->surface.planes[plane];
-        draw_custom->bltsize = (256U << 6) | 16U;
+        clear_plane(drawing->surface.planes[plane], color & (1U << plane));
     }
+}
+
+static void fill_plane(UBYTE *end, UWORD modulo, UWORD size)
+{
+    wait_blitter();
+    draw_custom->bltcon0 = SRCA | DEST | A_TO_D;
+    draw_custom->bltcon1 = BLITREVERSE | FILL_XOR;
+    draw_custom->bltafwm = draw_custom->bltalwm = 0xffffU;
+    draw_custom->bltamod = draw_custom->bltdmod = modulo;
+    draw_custom->bltapt = draw_custom->bltdpt = end;
+    draw_custom->bltsize = size;
+}
+
+/* Consume a full zero clear followed only by triangles. The four PF2
+ * clears can run while the CPU prepares events in the idle mask. Return
+ * the first command left for the ordinary ordered renderer. */
+static ULONG draw_planar_fill(struct miga80_host_drawing *drawing)
+{
+    struct miga80_planar_fill *fill = (struct miga80_planar_fill *)drawing->triangle_mask;
+    struct EClockVal start, ready, seeded, done;
+    unsigned int i, plane, area, width, end;
+    UWORD size, modulo;
+    if (drawing->count < 3U || drawing->count > MIGA80_FILL_TRIANGLES + 1U ||
+        drawing->commands[0].kind != DRAW_CLEAR || drawing->commands[0].line.color != 0U) {
+        return 0U;
+    }
+    for (i = 1U; i < drawing->count; ++i) {
+        if (drawing->commands[i].kind != DRAW_TRIANGLE) { return 0U; }
+    }
+    if (drawing->animation) { drawing->video.xor_hz = ReadEClock(&start); }
+    miga80_planar_fill_begin(fill);
+    for (i = 1U, plane = 0U; i < drawing->count || plane < 4U; ++i) {
+        if (plane < 4U) { clear_plane(drawing->surface.planes[plane++], 0U); }
+        if (i < drawing->count) {
+            /* The command count above bounds the number of nonempty triangles. */
+            (void)miga80_planar_fill_add(fill, &drawing->surface.spans,
+                                         &drawing->commands[i].triangle);
+        }
+    }
+    area = miga80_planar_fill_words(fill);
+    if (!area) { return 1U; } /* Clear already issued. Reuse scratch as a mask. */
+    wait_blitter();
+    if (drawing->animation) { (void)ReadEClock(&ready); }
+    miga80_planar_fill_seed(fill, drawing->surface.planes);
+    if (drawing->animation) { (void)ReadEClock(&seeded); }
+    width = fill->end_word - fill->first_word;
+    end = (fill->bottom - 1U) * MIGA80_DRAW_PLANE_STRIDE + (fill->end_word - 1U) * 2U;
+    size = (UWORD)(((fill->bottom - fill->top) << 6) | width);
+    modulo = (UWORD)(MIGA80_DRAW_PLANE_STRIDE - 2U * width);
+    for (plane = 0U; plane < 4U; ++plane) {
+        fill_plane(drawing->surface.planes[plane] + end, modulo, size);
+    }
+    if (drawing->animation) {
+        /* Time the last word as well as setup. Each interval is much shorter
+         * than a low-word E-clock wrap. Preparation overlaps the four clears. */
+        wait_blitter();
+        (void)ReadEClock(&done);
+        drawing->video.xor_prepare_ticks += ready.ev_lo - start.ev_lo;
+        drawing->video.xor_seed_ticks += seeded.ev_lo - ready.ev_lo;
+        drawing->video.xor_fill_ticks += done.ev_lo - seeded.ev_lo;
+    }
+    drawing->triangles += fill->count;
+    ++drawing->video.xor_batches;
+    drawing->video.xor_words += area;
+    drawing->video.xor_mask_words += fill->mask_words;
+    return drawing->count;
 }
 
 static void draw_hardware_triangle(struct miga80_host_drawing *drawing,
@@ -315,8 +387,8 @@ static void draw_hardware_triangle(struct miga80_host_drawing *drawing,
     /* The exclusive fill retains the right boundary and removes the left:
      * seed at left-1 and right-1 to produce exactly [left,right). At x=0,
      * the left seed lies outside the display; carry simply runs off that row. */
-    left_word = (s->min_x != 0U ? s->min_x - 1U : 0U) >> 4;
-    words = ((s->max_x - 1U) >> 4) - left_word + 1U;
+    left_word = miga80_span_first_word(s);
+    words = miga80_span_end_word(s) - left_word;
     offset = s->top * 32U + left_word * 2U;
     end = (s->bottom - 1U) * 32U + (left_word + words - 1U) * 2U;
     size = (UWORD)(((s->bottom - s->top) << 6) | words);
@@ -338,12 +410,7 @@ static void draw_hardware_triangle(struct miga80_host_drawing *drawing,
             drawing->triangle_mask[y * 32U + (x >> 3)] |= (UBYTE)(0x80U >> (x & 7U));
         }
     }
-    draw_custom->bltcon0 = SRCA | DEST | A_TO_D;
-    draw_custom->bltcon1 = BLITREVERSE | FILL_XOR;
-    draw_custom->bltafwm = draw_custom->bltalwm = 0xffffU;
-    draw_custom->bltamod = draw_custom->bltdmod = modulo;
-    draw_custom->bltapt = draw_custom->bltdpt = drawing->triangle_mask + end;
-    draw_custom->bltsize = size;
+    fill_plane(drawing->triangle_mask + end, modulo, size);
     for (plane = 0U; plane < 4U; ++plane) {
         wait_blitter();
         /* Color overwrite: D=A|C for a set color bit, D=~A&C otherwise. */
@@ -356,6 +423,7 @@ static void draw_hardware_triangle(struct miga80_host_drawing *drawing,
         draw_custom->bltsize = size;
     }
     ++drawing->triangles;
+    drawing->video.masked_words += words * (s->bottom - s->top);
 }
 
 /* FMODE is write-only. Inspect the active merged Copper program on the
@@ -416,7 +484,7 @@ void miga80_host_drawing_flush(struct miga80_host_drawing *drawing)
     }
     begin_planar_write(drawing, drawing->commands[0].kind == DRAW_CLEAR);
     saved_dma = begin_blits(drawing);
-    for (index = 0U; index < drawing->count; ++index) {
+    for (index = draw_planar_fill(drawing); index < drawing->count; ++index) {
         const struct draw_command *command = &drawing->commands[index];
         if (command->kind == DRAW_TRIANGLE) {
             draw_hardware_triangle(drawing, &command->triangle);

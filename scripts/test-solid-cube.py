@@ -14,6 +14,11 @@ def geometry_check(out):
     actual = [[] for _ in range(250)]
     for row in (out/'edges.txt').read_text().splitlines():
         f,*values=map(int,row.split());actual[f].append(values)
+    # Keep both AGA overlap regressions tied to the actual projected geometry.
+    for number in (29, 173):
+        fixture = pathlib.Path(f'tests/runtime/cube-{number}.lua').read_text().splitlines()
+        assert [line for line in fixture if line.startswith('tri(')] == [
+            'tri(' + ','.join(map(str, t)) + ')' for t in actual[number]]
     colors=set()
     for frame in range(250):
         angle=frame/25*.8; tilt=frame/25*.55+.65

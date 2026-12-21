@@ -15,6 +15,8 @@ enum miga80_c2p_backend {
 struct miga80_video_stats {
     ULONG batches;
     ULONG pf2_copies, pf2_discards;
+    ULONG xor_batches, xor_words, xor_mask_words, masked_words;
+    ULONG xor_hz, xor_prepare_ticks, xor_seed_ticks, xor_fill_ticks;
     UWORD fmode, ddf_start, ddf_stop;
     UWORD dma_always, dma_seen, intena_always;
 };

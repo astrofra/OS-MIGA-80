@@ -2989,17 +2989,22 @@ static const char *workflow_failure;
 
 static int run_graphics_regression(struct Screen *screen, uint8_t *chunky)
 {
+    static const struct drawing_fixture *const cases[] = {
+        &draw_sprites, &draw_cube_29, &draw_cube_173, &draw_layers, &draw_layers, &draw_layers
+    };
     unsigned int round;
     ULONG baseline = 0U;
     test_graphics = 1;
-    for (round = 0U; round < 4U; ++round) {
+    for (round = 0U; round < sizeof(cases) / sizeof(cases[0]); ++round) {
         struct Miga80SourceViewMetrics metrics;
         enum demo_state state = DEMO_STATE_SOURCE;
-        const int objects = round == 0U;
+        const struct drawing_fixture *fixture = cases[round];
+        const int objects = fixture == &draw_sprites;
+        const int cube = fixture == &draw_cube_29 || fixture == &draw_cube_173;
         uint32_t source_checksum;
         const ULONG signals = FindTask(NULL)->tc_SigAlloc;
         workflow_failure = "graphics_source";
-        (void)strcpy(source_buffer, objects ? draw_sprite_source : draw_test_source);
+        (void)strcpy(source_buffer, fixture->source);
         if (miga80_source_view_render(chunky, DEMO_SCREEN_WIDTH, source_buffer,
                 text_length(source_buffer), &metrics) != MIGA80_SOURCE_VIEW_OK ||
             !publish_canonical(screen, chunky)) {
@@ -3010,15 +3015,18 @@ static int run_graphics_regression(struct Screen *screen, uint8_t *chunky)
         if (!verify_display_palette()) {
             return 0;
         }
-        workflow_failure = objects ? "graphics_objects" : "graphics_native";
+        workflow_failure = objects ? "graphics_objects" : cube ? "graphics_cube_xor" : "graphics_native";
         if (workflow_key(screen, chunky, &metrics, NULL, &state,
                            DEMO_RAWKEY_F5, 0U) != 0 || state != DEMO_STATE_RESULT ||
-            last_framebuffer_checksum != (objects ? DRAW_SPRITE_PIXEL : DRAW_TEST_PIXEL) ||
-            last_planar_checksum != (objects ? DRAW_SPRITE_PLANAR : DRAW_TEST_PLANAR) ||
-            last_planar_lines != (objects ? DRAW_SPRITE_LINES : DRAW_TEST_LINES) || !last_graphics_readback ||
+            last_framebuffer_checksum != fixture->pixel || last_planar_checksum != fixture->planar ||
+            last_planar_lines != fixture->lines || !last_graphics_readback ||
             !last_mouse.muted || !last_mouse.restored ||
+            (cube && (last_animation_frames != 1U || last_video.xor_batches != 1U ||
+                last_video.masked_words != 0U || last_c2p.calls != 0U)) ||
             (objects && (last_animation_frames != 12U || last_objects.frames != 5U ||
                 last_video.pf2_copies != 5U || last_video.pf2_discards != 1U ||
+                last_video.xor_batches != 1U || last_video.xor_words != 4096U ||
+                last_video.masked_words == 0U ||
                 last_objects.conversions != 2U || last_c2p.calls != 3U)) ||
             last_runtime.fault_code != 0U) {
             return 0;
@@ -3060,9 +3068,9 @@ static int write_graphics_report(const char *path, int passed)
         write_text(output, "\nplanar_checksum=") && write_hex32(output, last_planar_checksum) &&
         write_text(output, "\nplanar_lines=") && write_decimal(output, last_planar_lines) &&
         (passed ? write_text(output,
-            "\nrounds=4\npixel_pf1=pass\nplanar_pf2=pass\npf2_persistence=pass\nobjects_masked=pass\n"
+            "\nrounds=6\npixel_pf1=pass\nplanar_pf2=pass\npf2_persistence=pass\nobjects_masked=pass\n"
             "copper_palette_banks=pass\ncopper_palette_rgb=pass\n"
-            "direct_blitter=pass\nclipping_octants_erase=pass\n"
+            "direct_blitter=pass\nplanar_xor_readback=pass\ncube_29_173=pass\nclipping_octants_erase=pass\n"
             "source_return=pass\nctrl_q_exit=pass\nresources_released=pass\n"
             "hosted_cleanup=pass\nresult=pass\n")
             : (write_text(output, "\nfailure=") &&
@@ -3389,6 +3397,12 @@ static int run_cube_regression(struct Screen *screen, uint8_t *chunky,
             workflow_failure = "cube_pf2_preservation";
             goto done;
         }
+        if (solid && !pixel && (last_video.xor_batches != last_animation_frames ||
+            last_video.masked_words != 0U || last_video.xor_words == 0U ||
+            last_video.xor_words * 8U >= last_video.xor_mask_words * 15U)) {
+            workflow_failure = "cube_planar_fill";
+            goto done;
+        }
         if (pixel && (last_c2p.calls != last_animation_frames ||
             last_c2p.frequency == 0U || last_c2p.minimum == 0U)) { goto done; }
         if (solid && (last_music.starts != 1U || last_music.ticks < 490U || last_music.ticks > 550U ||
@@ -3438,6 +3452,17 @@ static int write_cube_report(const char *path, int success, int pixel, int solid
                     write_text(output, "=") && write_decimal(output, values[field]) && write_text(output, "\n");
             }
         }
+    }
+    if (solid && !pixel) {
+        written = written && write_text(output, "xor_batches=") && write_decimal(output, last_video.xor_batches) &&
+            write_text(output, "\nxor_words=") && write_decimal(output, last_video.xor_words) &&
+            write_text(output, "\nxor_mask_words=") && write_decimal(output, last_video.xor_mask_words) &&
+            write_text(output, "\nxor_hz=") && write_decimal(output, last_video.xor_hz) &&
+            write_text(output, "\nxor_prepare_ticks=") && write_decimal(output, last_video.xor_prepare_ticks) &&
+            write_text(output, "\nxor_seed_ticks=") && write_decimal(output, last_video.xor_seed_ticks) &&
+            write_text(output, "\nxor_fill_ticks=") && write_decimal(output, last_video.xor_fill_ticks) &&
+            write_text(output, "\nmasked_words=") && write_decimal(output, last_video.masked_words) &&
+            write_text(output, "\n");
     }
     if (solid) {
         written = written && write_text(output, "music_ticks=") && write_decimal(output, last_music.ticks) &&

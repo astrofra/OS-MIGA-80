@@ -5,10 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include "graphics/drawing.h"
+#include "tests/host/drawing/check_planar_fill.h"
 #include "compiler/backend_m68k/backend.h"
 #include "compiler/backend_m68k/encoder.h"
 
 static struct miga80_draw_surface surface;
+static struct miga80_planar_fill fill;
+static unsigned int xor_words, mask_words, covered;
 static uint8_t pixels[65536], planes[32768];
 static unsigned int frames, lines, clears, triangles;
 static unsigned int expected_layer = MIGA80_LAYER_PLANAR;
@@ -28,9 +31,18 @@ static int tri(void *p,uint32_t x0,uint32_t y0,uint32_t x1,uint32_t y1,
     record(40);record(x0);record(y0);record(c);
     record(72);record(x1);record(y1);record(76);record(x2);record(y2);
     miga80_draw_line_start(p,x0,y0,c);miga80_draw_tri_middle(p,x1,y1);miga80_draw_tri_end(p,x2,y2);
+    if (expected_layer == MIGA80_LAYER_PLANAR) {
+        const struct miga80_draw_triangle t = {x0,y0,x1,y1,x2,y2,c};
+        assert(miga80_planar_fill_add(&fill, &surface.spans, &t));
+    }
     ++triangles;return 1;
 }
-static int clear(void *p,uint32_t c) { assert(c==0); record(64); record(c); miga80_draw_clear(p,c); ++clears; return 1; }
+static int clear(void *p,uint32_t c)
+{
+    assert(c==0); record(64); record(c); miga80_draw_clear(p,c);
+    if (expected_layer == MIGA80_LAYER_PLANAR) { miga80_planar_fill_begin(&fill); }
+    ++clears; return 1;
+}
 static int flip(void *p)
 {
     unsigned int i, lit = 0;
@@ -48,6 +60,10 @@ static int flip(void *p)
     {
         static uint8_t frame[65536];
         if (expected_layer==MIGA80_LAYER_PLANAR) {
+            check_planar_fill(&fill, planes);
+            xor_words += miga80_planar_fill_words(&fill);
+            mask_words += fill.mask_words;
+            covered += fill.count;
             for (i=0;i<65536;++i) { frame[i]=miga80_draw_planar_pixel(&surface,i%256,i/256); }
         } else { memcpy(frame,pixels,sizeof(frame)); }
         assert(fwrite(frame,1,sizeof(frame),images)==sizeof(frame));
@@ -117,6 +133,11 @@ int main(int argc,char **argv)
     fclose(edges);fclose(images);
     printf("ast_nodes=%u\nstatements=%u\nlocals=%u\n",ast.node_count,ast.statement_count,ast.local_count);
     assert(frames==250 && clears==frames && triangles>=500 && triangles<=1500);
+    if (expected_layer == MIGA80_LAYER_PLANAR) {
+        assert(covered == 1177U && mask_words == 1249425U && xor_words == 694056U);
+        printf("xor_verified_pixels=%u\nxor_words=%u\nmask_words=%u\n",
+            frames * 65536U, xor_words, mask_words);
+    }
     snprintf(path,sizeof(path),"%s/trig-table.s",argv[2]);f=fopen(path,"w");assert(f);
     for(i=0;i<250;++i) {
         const int32_t angle=(int32_t)(((int64_t)(i*65536U/25U)*52429)/65536);

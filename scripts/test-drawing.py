@@ -11,7 +11,9 @@ def run(*args, **kwargs):
 
 
 def check_fixture(host, runner, cc, assembler, objcopy, root, name):
-    out = root / ('build/host/drawing' if name == 'layers' else 'build/host/drawing/sprites')
+    out = root / 'build/host/drawing'
+    if name != 'layers':
+        out = out / name
     out.mkdir(parents=True, exist_ok=True)
     fixture = root / f'tests/runtime/{name}.lua'
     handlers = ((4, 3), (36, 1), (40, 3), (44, 2), (64, 1), (68, 0), (72, 2), (76, 2),
@@ -60,19 +62,20 @@ def check_fixture(host, runner, cc, assembler, objcopy, root, name):
 
 def main():
     root = pathlib.Path(__file__).resolve().parent.parent
-    values, source = check_fixture(*sys.argv[1:], root, 'layers')
-    sprites, sprite_source = check_fixture(*sys.argv[1:], root, 'sprites')
+    declarations = ['/* Generated from tests/runtime by test-drawing.py. */',
+                    'struct drawing_fixture {',
+                    '    uint32_t pixel, planar, lines;',
+                    '    const char *source;',
+                    '};']
+    for name in ('layers', 'sprites', 'cube-29', 'cube-173'):
+        values, source = check_fixture(*sys.argv[1:], root, name)
+        symbol = 'draw_' + name.replace('-', '_')
+        declarations.extend([f'static const struct drawing_fixture {symbol} = {{',
+                             f'    UINT32_C(0x{values["pixel"]}), UINT32_C(0x{values["planar"]}),',
+                             f'    {values["planar_lines"]}U,', source, '};'])
     header = root / 'build/generated/drawing_test_data.h'
     header.parent.mkdir(parents=True, exist_ok=True)
-    header.write_text('/* Generated from tests/runtime by test-drawing.py. */\n' +
-                      '#define DRAW_TEST_PIXEL UINT32_C(0x'+values['pixel']+')\n' +
-                      '#define DRAW_TEST_PLANAR UINT32_C(0x'+values['planar']+')\n' +
-                      '#define DRAW_TEST_LINES '+values['planar_lines']+'U\n' +
-                      '#define DRAW_SPRITE_PIXEL UINT32_C(0x'+sprites['pixel']+')\n' +
-                      '#define DRAW_SPRITE_PLANAR UINT32_C(0x'+sprites['planar']+')\n' +
-                      '#define DRAW_SPRITE_LINES '+sprites['planar_lines']+'U\n' +
-                      'static const char draw_test_source[] =\n'+source+';\n' +
-                      'static const char draw_sprite_source[] =\n'+sprite_source+';\n')
+    header.write_text('\n'.join(declarations) + '\n')
     print('PASS  CPU pixels, masked BOBs, clipping, O0/O1/guarded graphics ABI and call order', flush=True)
 
 
