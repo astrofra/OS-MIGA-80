@@ -60,13 +60,15 @@ reste à faire.
 | Démo complète 0.3.0, 27 billes en PIXEL | 247 | 60,75 s | 4,07 |
 | Démo complète 0.4.0, 64 billes en OBJECTS | 479 | 60,71 s | 7,89 |
 | Séquence des 64 billes seule en 0.4.0 | 278 | 22,44 s | 12,35 |
-| Démo complète 0.4.1, souris suspendue | 479 | 60,81 s | 7,88 |
+| Démo complète 0.4.1, souris suspendue, premier essai | 479 | 60,81 s | 7,88 |
+| Démo complète 0.4.1, disquette finale | 478 | 60,78 s | 7,86 |
 | Séquence des 64 billes seule en 0.4.1 | 278 | 22,44 s | 12,35 |
 
 Pour la séquence seule, les 278 affichages délimitent 277 intervalles.
 Le rapport mesure le temps entre le premier et le dernier, y compris le
-passage à la palette arc-en-ciel. Sur deux exécutions, la séquence atteint
-12,33 et 12,35 images/s. Le dernier essai compte 17 792 objets et aucune
+passage à la palette arc-en-ciel. En 0.4.0, la séquence atteint 12,33 et
+12,35 images/s. Les deux essais en 0.4.1 donnent 12,35 images/s.
+Le dernier essai compte 17 792 objets et aucune
 conversion chunky pendant ces images. Les quatre voies Paula sont actives.
 La préparation du premier sprite précède la première image chronométrée.
 
@@ -96,8 +98,8 @@ lot de 16 commandes au plus. Les billes utilisent les quatre canaux du
 blitter avec le minterme `$CA`. A fournit le masque, B le dessin, C le
 contenu de PF1 et D le résultat. Un effacement demande seulement D.
 
-Sur les 2 107 entrées de lot de la démo complète, le rapport donne les
-masques suivants. Les mesures indiquent les autorisations au moment du
+Les deux exécutions de la démo complète donnent les mêmes masques sur
+2 107 puis 2 104 entrées de lot. Les mesures indiquent les autorisations au moment du
 relevé. Elles ne comptent ni les transferts ni les interruptions reçues.
 
 | Registre | Masque | Interprétation |

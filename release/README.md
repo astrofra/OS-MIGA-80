@@ -26,8 +26,10 @@ Orbys and both solid cubes play `SYS:mods/93_10_12_A_SYNTH_1.mod` through the CI
 ptplayer replayer. Playback stops on completion or ESC. See the
 [Lua music API](../documentation/MIGA-80-mod-playback.md).
 
-Click to select; double-click to load. F5 runs the displayed source. ESC stops
-execution or returns to the source. Ctrl+O or **OPEN** reopens the selector.
+Click to select and double-click to load. F5 runs the displayed source.
+While a compiled program runs, MIGA-80 hides the pointer and ignores mouse
+clicks. The pointer returns on completion, ESC or a controlled runtime fault.
+ESC also returns to the source. Ctrl+O or **OPEN** reopens the selector.
 The LORES source view is editable: arrows move, Shift+arrows select,
 Ctrl+C/Ctrl+X/Ctrl+V use the internal clipboard, Ctrl+S saves, and
 Shift+Ctrl+S opens Save As. CTRL-Q exits with unsaved-change protection.
