@@ -26,6 +26,10 @@ Orbys and both solid cubes play `SYS:mods/93_10_12_A_SYNTH_1.mod` through the CI
 ptplayer replayer. Playback stops on completion or ESC. See the
 [Lua music API](../documentation/MIGA-80-mod-playback.md).
 
+Starting with 0.4.2, a full PLANAR clear skips the pending background copy.
+Existing programs keep their drawings across flips, including frames that
+only update sprites. See [PLANAR persistence](../documentation/MIGA-80-drawing-primitives.md#planar-persistence-across-flips).
+
 Click to select and double-click to load. F5 runs the displayed source.
 While a compiled program runs, MIGA-80 hides the pointer and ignores mouse
 clicks. The pointer returns on completion, ESC or a controlled runtime fault.

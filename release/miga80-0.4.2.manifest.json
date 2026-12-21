@@ -1,0 +1,127 @@
+{
+  "format": "miga80-reference-adf-1",
+  "edition": "development preview",
+  "version": "0.4.2",
+  "adf": "miga80-0.4.2.adf",
+  "adf_bytes": 901120,
+  "adf_sha256": "742dd2b7fb1ae97fa6e0c4163a7f13179eb7354b0084c3ef72ce05d4cffcb2e9",
+  "filesystem": "OFS",
+  "volume": "MIGA80",
+  "startup": "black loading screen, RGB logo + procedural jingle, then SYS:demos file selector",
+  "boot_code_sha256": "469b4dc37822c5ca31a24fc339616cf08ce6b6a8758882060fd2c8cc75192692",
+  "embedded_logo": {
+    "source": "works/logo.png",
+    "sha256": "d0bb25c7084531f6b6d9f20b9cd97c96d543a39bdc1f21587bce4a0f81fda881",
+    "width": 196,
+    "height": 43
+  },
+  "runtime_report": "RAM:MIGA80-BOOTED.TXT",
+  "files": {
+    "MIGA80": {
+      "source": "build/amiga/source-view/miga80",
+      "bytes": 202648,
+      "sha256": "c205a795efdf8c3e95d5ac1d885f77b1fe6528bb639865fd88ce414a49310b02"
+    },
+    "S/Startup-Sequence": {
+      "source": "assets/demo/Startup-Browser",
+      "bytes": 62,
+      "sha256": "00238bcc54166a6c88310980a4e1f9db022e6b1043edf7044fe1fe7b519122d1"
+    },
+    "DATA/FONT4X8.BIN": {
+      "source": "build/generated/FONT4X8.BIN",
+      "bytes": 780,
+      "sha256": "9ebcdda877ffe2c58cec2c179a8df0aa6ffa76354378d59f1e1d680ead0d7ef5"
+    },
+    "README.TXT": {
+      "source": "assets/demo/README.TXT",
+      "bytes": 9733,
+      "sha256": "e8caf34fed2813e5e631b6496b21df99921c5a5486a78d08adb0e3b1bbb2ee5b"
+    },
+    "LICENSE.TXT": {
+      "source": "LICENSE",
+      "bytes": 1074,
+      "sha256": "51ae3876c9133cd8f80139f7e063067fadca0fc571e6550c706fdeca1dacdf31"
+    },
+    "PTPLAYER.TXT": {
+      "source": "third_party/ptplayer/LICENSE",
+      "bytes": 1211,
+      "sha256": "60d2c28d19d2bdf7bbaa59829e7a595234265e8111a01ccb74d25d6c4d2d013a"
+    },
+    "mods/93_10_12_A_SYNTH_1.mod": {
+      "source": "works/mods/93_10_12_A_SYNTH_1.mod",
+      "bytes": 20092,
+      "sha256": "68f436969156cb42452d9c839a484702bfa5a29dc70db583df564d148fca39e5"
+    },
+    "KALMS.TXT": {
+      "source": "third_party/kalms-c2p/readme.txt",
+      "bytes": 2470,
+      "sha256": "c71c4bec237c5060d0122cbe9869c03ee472b1e80562e8f6834ba80625f852d0"
+    },
+    "demos/color-responses.lua": {
+      "source": "assets/demo/color-responses.lua",
+      "bytes": 2881,
+      "sha256": "4ce1de38a086f96ba5e533c8cb7980333d72e97189b402a951e758513ed9e003"
+    },
+    "demos/cube-chunky.lua": {
+      "source": "assets/demo/cube-chunky.lua",
+      "bytes": 948,
+      "sha256": "642f4fc0745432f34a2597131ba5a6f8878b5c7e9195646fe181effa094519a3"
+    },
+    "demos/cube-solid-chunky.lua": {
+      "source": "assets/demo/cube-solid-chunky.lua",
+      "bytes": 1145,
+      "sha256": "7fa5eea4448feeb507a8095d8fe1eb72d5b0130adfcf7d3dc9986eb39ef68fc1"
+    },
+    "demos/cube-solid.lua": {
+      "source": "assets/demo/cube-solid.lua",
+      "bytes": 1146,
+      "sha256": "b724742bf9e52605107163a4960d1c4b96bb2dc20d547e6e371d8e960d01e082"
+    },
+    "demos/cube.lua": {
+      "source": "assets/demo/cube.lua",
+      "bytes": 949,
+      "sha256": "d4a4234adf1e6eb20810b31eb67ada7043de10943230c92dbc5bf08db8cff656"
+    },
+    "demos/default.lua": {
+      "source": "assets/demo/default.lua",
+      "bytes": 643,
+      "sha256": "827671f3ca355a570d51ba83e99206bd4c3d1959d502a8c2596dd5aedf2d2f04"
+    },
+    "demos/layers.lua": {
+      "source": "assets/demo/layers.lua",
+      "bytes": 406,
+      "sha256": "ee91090d78d14118c128b8f930c450c1b9873fa489709c52baf06dc2cb48d3b4"
+    },
+    "demos/orbys.lua": {
+      "source": "assets/demo/orbys.lua",
+      "bytes": 3344,
+      "sha256": "a7b4367b92c7dfe7ede4ffab4a962d180231c2d8a110acafa3ee7de719f36df9"
+    }
+  },
+  "filesystem_listing": [
+    "MIGA80                                           VOLUME  --------  21.12.2026 22:06:17.00  DOS0:ofs #512",
+    "  DATA                                              DIR  ----rwed  21.12.2026 22:06:17.00  ",
+    "    FONT4X8.BIN                                     780  ----rwed  21.12.2026 22:06:17.00  ",
+    "  demos                                             DIR  ----rwed  21.12.2026 22:06:17.00  ",
+    "    color-responses.lua                            2881  ----rwed  21.12.2026 22:06:17.00  ",
+    "    cube-chunky.lua                                 948  ----rwed  21.12.2026 22:06:17.00  ",
+    "    cube-solid-chunky.lua                          1145  ----rwed  21.12.2026 22:06:17.00  ",
+    "    cube-solid.lua                                 1146  ----rwed  21.12.2026 22:06:17.00  ",
+    "    cube.lua                                        949  ----rwed  21.12.2026 22:06:17.00  ",
+    "    default.lua                                     643  ----rwed  21.12.2026 22:06:17.00  ",
+    "    layers.lua                                      406  ----rwed  21.12.2026 22:06:17.00  ",
+    "    orbys.lua                                      3344  ----rwed  21.12.2026 22:06:17.00  ",
+    "  KALMS.TXT                                        2470  ----rwed  21.12.2026 22:06:17.00  ",
+    "  LICENSE.TXT                                      1074  ----rwed  21.12.2026 22:06:17.00  ",
+    "  MIGA80                                         202648  ----rwed  21.12.2026 22:06:17.00  ",
+    "  mods                                              DIR  ----rwed  21.12.2026 22:06:17.00  ",
+    "    93_10_12_A_SYNTH_1.mod                        20092  ----rwed  21.12.2026 22:06:17.00  ",
+    "  PTPLAYER.TXT                                     1211  ----rwed  21.12.2026 22:06:17.00  ",
+    "  README.TXT                                       9733  ----rwed  21.12.2026 22:06:17.00  ",
+    "  S                                                 DIR  ----rwed  21.12.2026 22:06:17.00  ",
+    "    Startup-Sequence                                 62  ----rwed  21.12.2026 22:06:17.00  ",
+    "sum:           545  272Ki        279040",
+    "data:          519  259Ki        265728  95.23%",
+    "fs:             26   13Ki         13312   4.77%"
+  ]
+}

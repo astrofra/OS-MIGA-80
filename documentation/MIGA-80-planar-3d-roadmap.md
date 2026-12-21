@@ -8,12 +8,44 @@ Keep the Lua call small. Let the native renderer see a complete mesh, the
 target buffer and the next display deadline together. Start with the existing
 four-plane `PLANAR` layer. Keep `PIXEL` and `OBJECTS` available for overlays.
 
-The first change to test is removing a redundant copy. The most promising
-raster experiment is to resolve visible color spans on the CPU and fill each
-plane once with the blitter. Both ideas can be tested before an OS takeover
-or a compiler change. The 3D API below is a proposal.
+**0.4.2 implements step 1.** The drawing owner now waits until a partial
+write or publication needs the old PF2 image. A full clear supersedes the
+pending copy. See [PLANAR persistence](MIGA-80-drawing-primitives.md#planar-persistence-across-flips).
+The next experiment compares clear policies while the CPU transforms the mesh.
+The 3D API below is a proposal.
 
-## What a 256 × 256 frame costs
+## Step 1 results
+
+The same Lua programs ran on 0.4.1 and 0.4.2 under FS-UAE 3.2.35, PAL
+A1200, Kickstart 3.0, 2 MiB Chip RAM and no Fast RAM. Both versions use the
+same blitter clear. Each rate divides the reported frame count by elapsed
+time. These are individual emulator runs. Hardware timing remains open.
+
+| Scene | 0.4.1 frames/s | 0.4.2 frames/s | PF2 copies in 0.4.2 | Copies superseded by clear |
+| --- | ---: | ---: | ---: | ---: |
+| Wire cube | 12.56 | 16.73 | 0 | 167 |
+| Lit cube with MOD | 8.19 | 9.04 | 0 | 90 |
+| 52 line segments with MOD | 8.32 | 9.15 | 0 | 109 |
+| Orbys with MOD | 7.86 | 8.12 | 2 | 164 |
+
+The wire cube went from 126 frames in 10.031 seconds to 168 in 10.039 seconds,
+roughly one presentation every three PAL refreshes instead of four.
+The lit cube reached 91 frames in 10.061 seconds. Each clear after the
+first saved 64 KiB of traffic. This removes one source of wasted bandwidth
+and leaves the mask work as a priority for the 25 Hz goal. The two Orbys
+copies preserve the mountain backdrop and the subsequent black background.
+The [mixed graphics regression](MIGA-80-drawing-primitives.md#planar-persistence-across-flips)
+also verifies partial draws and empty frames with and without supervision.
+
+```sh
+gmake solid-cube-fs-uae
+gmake miga80-cube-fs-uae
+gmake orbys-lines-fs-uae
+gmake orbys-fs-uae
+gmake miga80-demo-adf-fs-uae-graphics
+```
+
+## What a 256 × 256 frame cost in 0.4.1
 
 One plane is 32 bytes × 256 rows = 8 KiB. PF2 occupies 32 KiB. The current
 [animation buffers](../src/demo/animation.c) each contain **eight** planes.
@@ -34,9 +66,10 @@ geometry, span scratch, mask seeds, music, Copper, refresh and arbitration.
 These byte counts describe different kinds of access. Dividing their sum by
 a single RAM bandwidth would give a misleading frame time.
 
-[The drawing owner](../src/demo/drawing_host.c) currently waits for display
-and safe-buffer notifications, then calls `preserve_planar_frame()`. The
-[solid cube](../assets/demo/cube-solid.lua) immediately clears that copy.
+[The 0.4.1 drawing owner](https://github.com/astrofra/OS-MIGA-80/blob/f09ce25/src/demo/drawing_host.c)
+waited for display and safe-buffer notifications, then called
+`preserve_planar_frame()`. The [solid cube](../assets/demo/cube-solid.lua)
+immediately cleared that copy.
 The worker also waits when the 16-command queue fills or `flip()` is pending.
 For each nonempty triangle the owner computes row spans, clears a scratch
 rectangle, seeds its edges, fills the mask, then updates all four planes.
@@ -84,7 +117,8 @@ accuracy 1, PAL A1200, Kickstart 3.0, 2 MiB Chip RAM, no Fast RAM, with the
 four-channel MOD. The first run used `gmake solid-cube-fs-uae`. Temporary
 builds then bypassed PF2 preservation **only for this full-redraw workload**.
 All used the existing hosted display, ownership and `BLITHOG` policy. None
-of these shortcuts is enabled in the release.
+of these unconditional shortcuts shipped. The production implementation
+retains the blitter clear and decides which frames need preservation at runtime.
 
 | PF2 policy | Clear of four 8 KiB planes | Frames / elapsed | Mean clear alone |
 | --- | --- | ---: | ---: |
@@ -269,7 +303,7 @@ to the short transition windows in the existing takeover plan.
 
 | Step | Deliverable | Advance when |
 | --- | --- | --- |
-| 1. Remove wasted traffic | Defer PF2 preservation until a partial write or publication needs old pixels. A full clear supersedes the pending copy. Track validity by physical buffer. | The cube performs zero preservation copies. Static PF2 survives PF1-only flips, partial writes, empty frames and the return to source. |
+| 1. Remove wasted traffic (0.4.2) | Defer PF2 preservation until a partial write or publication needs old pixels. Track the hidden bitmap as synchronized, modified or stale. | The cube performs zero preservation copies. Static PF2 survives PF1-only flips, partial writes, empty frames and the return to source. |
 | 2. Compare clear policies | Benchmark full clears, previous bounds per hidden buffer, and plane splits. Track the old object from the last use of that buffer, usually two flips ago. | No trails when an object moves, shrinks, vanishes or crosses a word boundary. Unknown contents or a background change trigger a full clear. |
 | 3. Prove geometry in native code | Load one indexed cube and render WIRE and FLAT via the existing rasterizer. Replay the same 250 input times with music independently clocked. | Eight vertex transforms at most per instance before clipping. Check near-plane crossings, shared edges, both windings, degeneracy and light thresholds. Account for every intentional difference from the Lua fixture. |
 | 4. Compare raster paths | Replay identical projected primitives through triangle masks, grouped face masks, CPU spans and resolved plane fills. Then enable overlap one dependency at a time. | Compare every PF2 pixel and untouched PF1 data. Keep frames 29 and 173 as regressions. Record setup, seeds, clears, waits and presentation in every result. |

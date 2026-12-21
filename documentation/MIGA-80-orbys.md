@@ -29,9 +29,11 @@ rafraîchissements PAL.
 | 416–fin | Tunnel filaire et défilement du générique | PLANAR |
 
 Le double playfield évite de redessiner le décor. À la ligne 64, les
-étoiles, le ciel et les montagnes sont tracés une fois sur PF2. Le moteur
-recopie ce fond dans l’autre tampon après sa première publication. PF2
-reste intact jusqu’au passage sur fond noir à la ligne 192.
+étoiles, le ciel et les montagnes sont tracés une fois sur PF2. Depuis
+la 0.4.2, le moteur recopie ce fond dans l’autre tampon juste avant de
+publier la deuxième image des billes. Le passage au noir à la ligne 192
+demande une seconde copie. Les scènes filaires qui commencent par un
+effacement de PLANAR n’en demandent aucune.
 
 Le programme dessine une bille de 15 × 15 pixels dans un carré de 16 × 16
 avec `sset()`. Il en recalcule les couleurs à la ligne 192. La boucle
@@ -56,6 +58,8 @@ reste à faire.
 | --- | ---: | ---: | ---: |
 | 13 carrés, 52 segments par image, PIXEL | 47 | 12,23 s | 3,84 |
 | Mêmes carrés, PLANAR | 101 | 12,10 s | 8,35 |
+| Mêmes carrés, PLANAR 0.4.1, essai comparatif | 100 | 12,02 s | 8,32 |
+| Mêmes carrés, PLANAR 0.4.2, essai comparatif | 110 | 12,03 s | 9,15 |
 | Démo complète, avant passage du filaire en PLANAR (`c47877f`) | 208 | 60,82 s | 3,42 |
 | Démo complète 0.3.0, 27 billes en PIXEL | 247 | 60,75 s | 4,07 |
 | Démo complète 0.4.0, 64 billes en OBJECTS | 479 | 60,71 s | 7,89 |
@@ -63,14 +67,21 @@ reste à faire.
 | Démo complète 0.4.1, souris suspendue, premier essai | 479 | 60,81 s | 7,88 |
 | Démo complète 0.4.1, disquette finale | 478 | 60,78 s | 7,86 |
 | Séquence des 64 billes seule en 0.4.1 | 278 | 22,44 s | 12,35 |
+| Démo complète 0.4.2, copie de PF2 à la demande | 493 | 60,72 s | 8,12 |
+| Séquence des 64 billes seule en 0.4.2 | 277 | 22,38 s | 12,33 |
 
-Pour la séquence seule, les 278 affichages délimitent 277 intervalles.
-Le rapport mesure le temps entre le premier et le dernier, y compris le
+Pour la séquence seule, le rapport mesure les intervalles entre le
+premier et le dernier affichage, y compris le
 passage à la palette arc-en-ciel. En 0.4.0, la séquence atteint 12,33 et
 12,35 images/s. Les deux essais en 0.4.1 donnent 12,35 images/s.
-Le dernier essai compte 17 792 objets et aucune
+L’essai en 0.4.2 compte 17 728 objets et aucune
 conversion chunky pendant ces images. Les quatre voies Paula sont actives.
 La préparation du premier sprite précède la première image chronométrée.
+
+Sur la minute complète en 0.4.2, `pf2_copies=2` et `pf2_discards=164`.
+Chaque effacement qui remplace une copie économise 32 Kio de lecture et
+32 Kio d’écriture. Cela représente 10,25 Mio de trafic évité sur cette
+exécution. La cadence des billes reste dans la plage mesurée précédemment.
 
 La moyenne sur la démo complète est presque doublée. Le changement de
 technique et le passage de 27 à 64 billes ont été mesurés ensemble. La
@@ -78,8 +89,11 @@ gestion de PF1 évite aussi des conversions pendant le générique filaire.
 
 Le test des carrés change uniquement `layer()`. Il inclut l’effacement,
 les calculs, le tracé, la conversion éventuelle et `flip()`. Le test
-PLANAR compte 5 252 tracés au blitter et aucune conversion. Le test PIXEL
-convertit 47 fois le tampon de 256 × 256 pixels, à environ 50 ms par image.
+PLANAR initial compte 5 252 tracés au blitter et aucune conversion.
+Le test PIXEL initial convertit 47 fois le tampon de 256 × 256 pixels, à
+environ 50 ms par image. Lors du comparatif, le même code Lua compilé
+(`edc40e1f`) produit 5 200 tracés en 0.4.1 et 5 720 en 0.4.2. Les 110
+images en 0.4.2 demandent zéro copie de PF2 et zéro conversion.
 
 ### AGA, DMA et interruptions en 0.4.1
 
