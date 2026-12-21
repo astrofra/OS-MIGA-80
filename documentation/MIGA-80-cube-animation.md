@@ -75,11 +75,13 @@ registres matériels et l’ownership par lots décrits dans
 [les primitives de dessin](MIGA-80-drawing-primitives.md). Le cube n’utilise
 aucune conversion chunky-to-planar pendant l’animation.
 
-PIXEL conserve son tampon chunky CPU ; lorsqu’il a été utilisé, `flip()` le
-convertit vers les quatre plans PF1 du tampon caché. `cls()` affecte seulement
-la couche sélectionnée. Après un échange, les anciens pixels PLANAR du nouveau
-tampon de dessin ne sont pas effacés ni recopiés automatiquement : commencer
-chaque image complète par `cls(0)`. Le tampon chunky PIXEL reste persistant.
+PIXEL conserve son tampon chunky CPU. Chaque tampon vidéo suit les
+modifications de PF1 et les zones occupées par les sprites. Le moteur
+convertit les pixels modifiés avant la publication et restaure les pixels
+recouverts par d’anciens sprites. Après `cls(0)` sur PIXEL, le blitter
+peut effacer PF1 directement. Un dessin PLANAR modifié est recopié sur
+l’autre tampon après l’échange. Il reste visible jusqu’au prochain dessin
+ou effacement. La liste OBJECTS est renouvelée à chaque `flip()`.
 
 Le propriétaire appelle `ChangeScreenBuffer` et attend **les deux** messages
 `dbi_SafeMessage` et `dbi_DispMessage` avant réutilisation ou libération. Le

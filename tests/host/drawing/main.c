@@ -5,10 +5,12 @@
 #include <string.h>
 
 #include "graphics/drawing.h"
+#include "graphics/sprites.h"
 #include "compiler/backend_m68k/backend.h"
 #include "compiler/backend_m68k/encoder.h"
 
 void triangle_tests(void);
+void sprite_tests(void);
 
 static uint8_t pixels[65536];
 static uint8_t planes[32768];
@@ -72,6 +74,66 @@ static int oracle_tri(void *context, uint32_t x0, uint32_t y0, uint32_t x1,
     miga80_draw_line_start(context, x0, y0, color);
     miga80_draw_tri_middle(context, x1, y1);
     miga80_draw_tri_end(context, x2, y2);
+    return 1;
+}
+
+static struct miga80_sprites sheet;
+static uint8_t displayed[65536];
+static unsigned int frame_count;
+
+static int oracle_cls(void *context, uint32_t color)
+{
+    trace_value(64U); trace_value(color);
+    miga80_draw_clear(context, color);
+    return 1;
+}
+
+static int oracle_flip(void *context)
+{
+    trace_value(68U);
+    memcpy(displayed, pixels, sizeof(displayed));
+    miga80_sprites_flatten(&sheet, displayed);
+    miga80_draw_flip(context);
+    ++frame_count;
+    return 1;
+}
+
+static uint32_t oracle_sget(void *context, uint32_t x, uint32_t y)
+{
+    trace_value(112U); trace_value(x); trace_value(y);
+    return miga80_draw_sget(context, x, y);
+}
+
+static int oracle_sset(void *context, uint32_t x, uint32_t y, uint32_t ink)
+{
+    trace_value(116U); trace_value(x); trace_value(y); trace_value(ink);
+    miga80_draw_sset(context, x, y, ink);
+    return 1;
+}
+
+static int oracle_pal(void *context, uint32_t from, uint32_t to)
+{
+    trace_value(120U); trace_value(from); trace_value(to);
+    miga80_draw_pal(context, from, to);
+    return 1;
+}
+
+static int oracle_palt(void *context, uint32_t ink, uint32_t transparent)
+{
+    trace_value(124U); trace_value(ink); trace_value(transparent);
+    miga80_draw_palt(context, ink, transparent);
+    return 1;
+}
+
+static int oracle_spr(void *context, uint32_t tile, uint32_t x, uint32_t y,
+    uint32_t width, uint32_t height, uint32_t fx, uint32_t fy)
+{
+    trace_value(128U); trace_value(fx); trace_value(fy);
+    trace_value(132U); trace_value(width); trace_value(height);
+    trace_value(136U); trace_value(tile); trace_value(x); trace_value(y);
+    miga80_draw_spr_flags(context, fx, fy);
+    miga80_draw_spr_size(context, width, height);
+    miga80_draw_spr(context, tile, x, y);
     return 1;
 }
 
@@ -172,6 +234,13 @@ static void rejection_tests(void)
     static const char *const invalid[] = {
         "function main(): void layer(1) end",
         "function main(): void layer(OBJECT) end",
+        "function main(): void spr(0,1) end",
+        "function main(): void spr(0,1,2,3,4,0,false) end",
+        "function main(): void spr(256,0,0) end",
+        "function main(): void spr(0,1,2,1,1,true,false,true) end",
+        "function main(): void sset(4,5,true) end",
+        "function main(): void pal(3,sget(9)) end",
+        "function main(): void palt(0,1) end",
         "function main(): void layer(PIXEL, PLANAR) end",
         "function main(): void line(1, 2, 3, 4) end",
         "function main(): void line(1, 2, 3, 4, 5, 6) end",
@@ -271,8 +340,10 @@ int main(int argc, char **argv)
     static struct miga80_value_function value;
     struct miga80_diagnostic diagnostic;
     struct miga80_ir_runtime runtime = {
-        &surface, oracle_pset, oracle_layer, oracle_line, NULL, NULL, NULL,
-        oracle_tri, NULL, NULL, NULL, NULL, NULL, NULL
+        .context = &surface, .pset = oracle_pset, .layer = oracle_layer,
+        .line = oracle_line, .tri = oracle_tri, .cls = oracle_cls, .flip = oracle_flip,
+        .sget = oracle_sget, .sset = oracle_sset, .pal = oracle_pal,
+        .palt = oracle_palt, .spr = oracle_spr
     };
     uint8_t code[4096];
     char source[4097];
@@ -282,9 +353,12 @@ int main(int argc, char **argv)
     FILE *input;
     assert(argc == 3);
     triangle_tests();
+    sprite_tests();
     primitive_tests();
     rejection_tests();
     response_and_text_tests();
+    miga80_sprites_init(&sheet);
+    surface.sprites = &sheet;
     input = fopen(argv[1], "rb");
     assert(input != NULL);
     size = fread(source, 1U, sizeof(source)-1U, input);
@@ -297,6 +371,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "%u:%u %s\n", diagnostic.line, diagnostic.column, diagnostic.message);
         return 1;
     }
+    if (frame_count) { memcpy(pixels, displayed, sizeof(pixels)); }
     for (mode = 0U; mode < 3U; ++mode) {
         char path[1024], name[32];
         FILE *assembly;

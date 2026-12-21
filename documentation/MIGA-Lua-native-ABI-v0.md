@@ -116,11 +116,11 @@ edge checks for zero before decrementing, changes only CCR on the permitted
 path, and reports fault 3 through the core handler on exhaustion. Unguarded
 O0/O1 oracle images retain their original context requirements.
 
-The optional drawing profile extends the guarded prefix to 112 bytes:
+The optional drawing profile extends the guarded prefix to 140 bytes.
 
 | Offset | Drawing profile field |
 |---:|---|
-| `36` | `layer` handler: D0 = PLANAR (0) or PIXEL (1) |
+| `36` | `layer` handler: D0 = PLANAR (0), PIXEL (1) or OBJECTS (2) |
 | `40` | `line_start` handler: D0/D1/D2 = x0/y0/color |
 | `44` | `line_end` handler: D0/D1 = x1/y1 |
 | `48` | Private drawing-surface pointer used by trusted shims |
@@ -139,8 +139,20 @@ The optional drawing profile extends the guarded prefix to 112 bytes:
 | `100` | `color_response` handler: D0 = bounded u8 profile ID |
 | `104` | `print_start` handler: D0/D1/D2 = string resource/x/y |
 | `108` | `print_end` handler: D0 = u8 color |
+| `112` | `sget` reads D0/D1 = x/y and returns the raw u8 ink in D0 |
+| `116` | `sset` takes D0/D1/D2 = x/y/ink |
+| `120` | `pal` takes D0/D1 = source ink/destination ink |
+| `124` | `palt` takes D0/D1 = source ink/transparent flag |
+| `128` | `spr_flags` takes D0/D1 = horizontal/vertical mirror flags |
+| `132` | `spr_size` takes D0/D1 = width/height in cells |
+| `136` | `spr` queues D0/D1/D2 = tile/x/y |
 
-`layer(PLANAR)` and `layer(PIXEL)` are symbolic source intrinsics. A source
+`spr` evaluates its arguments in source order. The three ordered effects
+`spr_flags`, `spr_size` and `spr` consume the normalized arguments from the
+top of the O0 stack. O1 uses the same service order. Sizes default to one
+cell per axis and both mirror flags default to false.
+
+`layer(PLANAR)`, `layer(PIXEL)` and `layer(OBJECTS)` use symbolic names. A source
 `line(x0,y0,x1,y1,color)` evaluates all arguments before the two ordered calls;
 the split preserves the three-scalar-register ABI. Both services have the same
 clobber contract as `pset`. Neither returns a value. The extended pset shim

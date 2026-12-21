@@ -207,7 +207,8 @@ static int validate_value_function(
             continue;
         }
         if ((miga80_value_is_call(value->opcode)
-                 ? value->type != (value->opcode == MIGA80_VALUE_CALL_MUSIC_POSITION ? MIGA80_TYPE_I32 : value->opcode >= MIGA80_VALUE_CALL_SIN &&
+                 ? value->type != (value->opcode == MIGA80_VALUE_CALL_SGET ? MIGA80_TYPE_U8 :
+                     value->opcode == MIGA80_VALUE_CALL_MUSIC_POSITION ? MIGA80_TYPE_I32 : value->opcode >= MIGA80_VALUE_CALL_SIN &&
                      value->opcode <= MIGA80_VALUE_CALL_TIME ? MIGA80_TYPE_FIX : MIGA80_TYPE_VOID)
                  : !miga80_type_is_value(value->type)) ||
             value->opcode < MIGA80_VALUE_CONSTANT ||
@@ -325,15 +326,18 @@ static int validate_value_function(
         }
         if (miga80_value_is_call(value->opcode)) {
             const unsigned int count = miga80_value_call_arguments(value->opcode);
-            if ((count > 0U && function->values[value->left].type !=
-                    (value->opcode == MIGA80_VALUE_CALL_SIN || value->opcode == MIGA80_VALUE_CALL_COS
-                        ? MIGA80_TYPE_FIX : count == 1U ||
-                          value->opcode == MIGA80_VALUE_CALL_PRINT_START
-                            ? MIGA80_TYPE_U8 : MIGA80_TYPE_I32)) ||
-                (count >= 2U && function->values[value->right].type != MIGA80_TYPE_I32) ||
+            const enum miga80_value_opcode op = value->opcode;
+            const int indexed = op == MIGA80_VALUE_CALL_SPR || op == MIGA80_VALUE_CALL_PRINT_START;
+            const int pair = op == MIGA80_VALUE_CALL_PAL || op == MIGA80_VALUE_CALL_SPR_SIZE;
+            const enum miga80_type first = op == MIGA80_VALUE_CALL_SPR_FLAGS ? MIGA80_TYPE_BOOL :
+                op == MIGA80_VALUE_CALL_SIN || op == MIGA80_VALUE_CALL_COS ? MIGA80_TYPE_FIX :
+                count == 1U || indexed || pair || op == MIGA80_VALUE_CALL_PALT ? MIGA80_TYPE_U8 : MIGA80_TYPE_I32;
+            const enum miga80_type second = op == MIGA80_VALUE_CALL_SPR_FLAGS ||
+                op == MIGA80_VALUE_CALL_PALT ? MIGA80_TYPE_BOOL : pair ? MIGA80_TYPE_U8 : MIGA80_TYPE_I32;
+            if ((count > 0U && function->values[value->left].type != first) ||
+                (count >= 2U && function->values[value->right].type != second) ||
                 (count == 3U && function->values[value->third].type !=
-                    (value->opcode == MIGA80_VALUE_CALL_PRINT_START
-                        ? MIGA80_TYPE_I32 : MIGA80_TYPE_U8))) {
+                    (indexed ? MIGA80_TYPE_I32 : MIGA80_TYPE_U8))) {
                 return fail(diagnostic, value->line, value->column,
                             "invalid O1 drawing call");
             }

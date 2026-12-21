@@ -5,6 +5,7 @@
 #include "compiler/abi/runtime.h"
 
 #define MIGA80_DRAW_WIDTH 256U
+#define MIGA80_PIXEL_CLEARED 2U
 #define MIGA80_DRAW_HEIGHT 256U
 #define MIGA80_DRAW_PLANE_STRIDE 32U
 #define MIGA80_DRAW_PLANE_BYTES 8192U
@@ -33,7 +34,7 @@ struct miga80_draw_spans {
 
 struct miga80_draw_surface {
     uint32_t layer; /* Offset zero is used by the native pset fast path. */
-    uint32_t pixel_written; /* Native PIXEL pset writes offset four. */
+    uint32_t pixel_written; /* 0 unchanged, 1 dirty (native pset), 2 cleared to zero. */
     uint8_t *pixels;
     uint8_t *planes[4];
     int32_t line_x0, line_y0;
@@ -51,6 +52,7 @@ struct miga80_draw_surface {
     int32_t text_x, text_y;
     void (*color_response)(void *owner, uint32_t response);
     void (*text)(void *owner, const struct miga80_draw_text *text);
+    struct miga80_sprites *sprites;
 };
 
 int miga80_draw_triangle_spans(struct miga80_draw_spans *spans,

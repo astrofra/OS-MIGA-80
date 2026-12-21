@@ -7,8 +7,8 @@
         .globl _miga80_runtime_draw_pset
 _miga80_runtime_draw_pset:
         movea.l MIGA80_ABI_RUNTIME_DRAWING_STATE_OFFSET(%a5),%a0
-        tst.l   (%a0)
-        beq.s   .L_planar_pset
+        cmpi.l  #MIGA80_LAYER_PIXEL,(%a0)
+        bne.s   .L_planar_pset
         move.l  #1,4(%a0)
         jmp     _miga80_runtime_pset
 .L_planar_pset:
@@ -126,3 +126,25 @@ _miga80_runtime_print_end:
         jsr _miga80_draw_print_end
         addq.l #8,%a7
         rts
+
+        /* Sprite services share the same two/three-register calling convention. */
+        .macro  sprite_service name, count
+        .globl  _miga80_runtime_\name
+_miga80_runtime_\name:
+        .if     \count == 3
+        move.l  %d2,-(%a7)
+        .endif
+        move.l  %d1,-(%a7)
+        move.l  %d0,-(%a7)
+        move.l  MIGA80_ABI_RUNTIME_DRAWING_STATE_OFFSET(%a5),-(%a7)
+        jsr     _miga80_draw_\name
+        lea     (4+4*\count)(%a7),%a7
+        rts
+        .endm
+        sprite_service sget, 2
+        sprite_service sset, 3
+        sprite_service pal, 2
+        sprite_service palt, 2
+        sprite_service spr_flags, 2
+        sprite_service spr_size, 2
+        sprite_service spr, 3

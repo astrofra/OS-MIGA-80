@@ -290,13 +290,34 @@ static int emit_instruction(
                emit_u16(encoder, MIGA80_ABI_RUNTIME_LINE_END_HANDLER_OFFSET) &&
                emit_u16(encoder, UINT16_C(0x4e90)) &&
                emit_u16(encoder, UINT16_C(0x4fef)) && emit_u16(encoder, 20U);
+    case MIGA80_IR_CALL_SGET:
+    case MIGA80_IR_CALL_PAL:
+    case MIGA80_IR_CALL_PALT:
+        return emit_u16(encoder, 0x221fU) && emit_u16(encoder, 0x201fU) &&
+               emit_u16(encoder, 0x206dU) && emit_u16(encoder,
+                   instruction->opcode == MIGA80_IR_CALL_SGET ? MIGA80_ABI_RUNTIME_SGET_HANDLER_OFFSET :
+                   instruction->opcode == MIGA80_IR_CALL_PAL ? MIGA80_ABI_RUNTIME_PAL_HANDLER_OFFSET :
+                       MIGA80_ABI_RUNTIME_PALT_HANDLER_OFFSET) &&
+               emit_u16(encoder, 0x4e90U) &&
+               (instruction->opcode != MIGA80_IR_CALL_SGET || emit_u16(encoder, 0x2f00U));
+    case MIGA80_IR_CALL_SPR:
+        if (!emit_u16(encoder, 0x221fU) || !emit_u16(encoder, 0x201fU) ||
+            !emit_u16(encoder, 0x206dU) || !emit_u16(encoder, MIGA80_ABI_RUNTIME_SPR_FLAGS_HANDLER_OFFSET) ||
+            !emit_u16(encoder, 0x4e90U) ||
+            !emit_u16(encoder, 0x221fU) || !emit_u16(encoder, 0x201fU) ||
+            !emit_u16(encoder, 0x206dU) || !emit_u16(encoder, MIGA80_ABI_RUNTIME_SPR_SIZE_HANDLER_OFFSET) ||
+            !emit_u16(encoder, 0x4e90U)) { return 0; }
+        /* fall through */
+    case MIGA80_IR_CALL_SSET:
     case MIGA80_IR_CALL_PSET:
         return emit_u16(encoder, UINT16_C(0x241f)) && /* color -> d2 */
                emit_u16(encoder, UINT16_C(0x221f)) && /* y -> d1 */
                emit_u16(encoder, UINT16_C(0x201f)) && /* x -> d0 */
                emit_u16(encoder, UINT16_C(0x206d)) &&
                emit_u16(encoder,
-                        MIGA80_ABI_RUNTIME_PSET_HANDLER_OFFSET) &&
+                   instruction->opcode == MIGA80_IR_CALL_SPR ? MIGA80_ABI_RUNTIME_SPR_HANDLER_OFFSET :
+                   instruction->opcode == MIGA80_IR_CALL_SSET ? MIGA80_ABI_RUNTIME_SSET_HANDLER_OFFSET :
+                       MIGA80_ABI_RUNTIME_PSET_HANDLER_OFFSET) &&
                emit_u16(encoder, UINT16_C(0x4e90)); /* jsr (a0) */
     case MIGA80_IR_BRANCH_FALSE:
         return emit_u16(encoder, UINT16_C(0x201f)) &&

@@ -57,6 +57,8 @@ enum miga80_ir_opcode {
     MIGA80_IR_CALL_COLOR_RESPONSE, MIGA80_IR_CALL_PRINT,
     MIGA80_IR_CALL_MUSIC_PLAY, MIGA80_IR_CALL_MUSIC_STOP,
     MIGA80_IR_CALL_MUSIC_POSITION, MIGA80_IR_CALL_MUSIC_MUTE,
+    MIGA80_IR_CALL_SPR, MIGA80_IR_CALL_SSET, MIGA80_IR_CALL_SGET,
+    MIGA80_IR_CALL_PAL, MIGA80_IR_CALL_PALT,
     MIGA80_IR_BRANCH_FALSE,
     MIGA80_IR_JUMP,
     MIGA80_IR_RETURN
@@ -111,6 +113,12 @@ struct miga80_ir_runtime {
     int (*color_response)(void *context, uint32_t response);
     int (*print)(void *context, uint32_t resource, uint32_t x, uint32_t y,
                  uint32_t color);
+    uint32_t (*sget)(void *context, uint32_t x, uint32_t y);
+    int (*sset)(void *context, uint32_t x, uint32_t y, uint32_t color);
+    int (*pal)(void *context, uint32_t from, uint32_t to);
+    int (*palt)(void *context, uint32_t color, uint32_t transparent);
+    int (*spr)(void *context, uint32_t tile, uint32_t x, uint32_t y,
+               uint32_t width, uint32_t height, uint32_t flip_x, uint32_t flip_y);
 };
 
 int miga80_lower_function(const struct miga80_ast_function *ast,

@@ -110,6 +110,7 @@ static ULONG last_animation_frames, last_animation_elapsed;
 static struct miga80_music_stats last_music;
 static enum miga80_c2p_backend c2p_backend = MIGA80_C2P_DEFAULT;
 static struct miga80_c2p_stats last_c2p;
+static struct miga80_object_stats last_objects;
 static struct {
     ULONG frames, elapsed;
     struct miga80_c2p_stats c2p;
@@ -173,6 +174,20 @@ typedef char drawing_context_layout_check[
         MIGA80_ABI_RUNTIME_PRINT_START_HANDLER_OFFSET &&
     offsetof(struct miga80_drawing_context, print_end_handler) ==
         MIGA80_ABI_RUNTIME_PRINT_END_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, sget_handler) ==
+        MIGA80_ABI_RUNTIME_SGET_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, sset_handler) ==
+        MIGA80_ABI_RUNTIME_SSET_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, pal_handler) ==
+        MIGA80_ABI_RUNTIME_PAL_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, palt_handler) ==
+        MIGA80_ABI_RUNTIME_PALT_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, spr_flags_handler) ==
+        MIGA80_ABI_RUNTIME_SPR_FLAGS_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, spr_size_handler) ==
+        MIGA80_ABI_RUNTIME_SPR_SIZE_HANDLER_OFFSET &&
+    offsetof(struct miga80_drawing_context, spr_handler) ==
+        MIGA80_ABI_RUNTIME_SPR_HANDLER_OFFSET &&
     offsetof(struct miga80_draw_surface, layer) == 0U &&
     offsetof(struct miga80_draw_surface, pixel_written) == 4U ? 1 : -1];
 
@@ -192,6 +207,13 @@ extern void miga80_runtime_tri_end(void);
 extern void miga80_runtime_color_response(void);
 extern void miga80_runtime_print_start(void);
 extern void miga80_runtime_print_end(void);
+extern void miga80_runtime_sget(void);
+extern void miga80_runtime_sset(void);
+extern void miga80_runtime_pal(void);
+extern void miga80_runtime_palt(void);
+extern void miga80_runtime_spr_flags(void);
+extern void miga80_runtime_spr_size(void);
+extern void miga80_runtime_spr(void);
 extern void miga80_runtime_fault(void);
 extern void miga80_runtime_test_fault(void);
 extern void miga80_runtime_test_stall(void);
@@ -510,6 +532,17 @@ static int append_stack_restore_report(const char *path)
             write_text(output, "\nmusic_dma_seen=") &&
             write_decimal(output, last_music.dma_seen) &&
             write_text(output, "\n");
+        if (last_objects.frames != 0U) {
+            success = success && write_text(output, "object_frames=") &&
+                write_decimal(output, last_objects.frames) &&
+                write_text(output, "\nobject_count=") &&
+                write_decimal(output, last_objects.count) &&
+                write_text(output, "\nobject_c2p_calls=") &&
+                write_decimal(output, last_objects.conversions) &&
+                write_text(output, "\nobject_span_q16=") &&
+                write_decimal(output, last_objects.last_q16 - last_objects.first_q16) &&
+                write_text(output, "\n");
+        }
     }
     success = success && write_text(output,
                          "compiler_stack_restore=pass\n"
@@ -1404,6 +1437,7 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
     last_animation_frames = last_animation_elapsed = 0U;
     (void)memset(&last_music, 0, sizeof(last_music));
     (void)memset(&last_c2p, 0, sizeof(last_c2p));
+    (void)memset(&last_objects, 0, sizeof(last_objects));
     last_graphics_readback = 0;
     (void)memset(&last_runtime, 0, sizeof(last_runtime));
     error_status[0] = '\0';
@@ -1505,11 +1539,18 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
     }
     {
         unsigned int value;
-        int animated = 0;
+        int animated = 0, sprites = 0;
         for (value = 0U; value < value_ir->value_count; ++value) {
+            if (value_ir->values[value].live &&
+                value_ir->values[value].opcode >= MIGA80_VALUE_CALL_SGET &&
+                value_ir->values[value].opcode <= MIGA80_VALUE_CALL_SPR) { sprites = 1; }
             if (value_ir->values[value].live &&
                 (value_ir->values[value].opcode == MIGA80_VALUE_CALL_FLIP ||
                  value_ir->values[value].opcode == MIGA80_VALUE_CALL_TIME)) { animated = 1; }
+        }
+        if (sprites && !miga80_host_drawing_sprites(drawing, animated)) {
+            failure = "sprite_memory";
+            goto cleanup;
         }
         if (animated && !miga80_host_drawing_animate(drawing, screen, &run_events.drawing)) {
             failure = "animation_memory";
@@ -1536,6 +1577,13 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
         (uint32_t)(uintptr_t)miga80_runtime_print_start;
     last_drawing_context.print_end_handler =
         (uint32_t)(uintptr_t)miga80_runtime_print_end;
+    last_drawing_context.sget_handler = (uint32_t)(uintptr_t)miga80_runtime_sget;
+    last_drawing_context.sset_handler = (uint32_t)(uintptr_t)miga80_runtime_sset;
+    last_drawing_context.pal_handler = (uint32_t)(uintptr_t)miga80_runtime_pal;
+    last_drawing_context.palt_handler = (uint32_t)(uintptr_t)miga80_runtime_palt;
+    last_drawing_context.spr_flags_handler = (uint32_t)(uintptr_t)miga80_runtime_spr_flags;
+    last_drawing_context.spr_size_handler = (uint32_t)(uintptr_t)miga80_runtime_spr_size;
+    last_drawing_context.spr_handler = (uint32_t)(uintptr_t)miga80_runtime_spr;
     last_runtime.fault_handler = (uint32_t)(uintptr_t)miga80_runtime_fault;
     last_runtime.pset_handler = (uint32_t)(uintptr_t)(test_stalled_service
                                     ? miga80_runtime_test_stall
@@ -1606,7 +1654,7 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
         goto cleanup;
     }
     miga80_host_drawing_flush(drawing);
-    miga80_host_drawing_finish(drawing);
+    miga80_host_drawing_finish(drawing, 1);
     framebuffer_checksum = miga80_source_view_checksum(
         chunky, DEMO_CHUNKY_BYTES);
     last_framebuffer_checksum = framebuffer_checksum;
@@ -1636,10 +1684,11 @@ cleanup:
     miga80_host_music_destroy(music, &last_music);
     if (drawing != NULL) {
         const struct miga80_draw_surface *surface;
-        miga80_host_drawing_finish(drawing);
+        miga80_host_drawing_finish(drawing, 0);
         last_animation_frames = miga80_host_drawing_frames(drawing);
         last_animation_elapsed = miga80_host_drawing_elapsed(drawing);
         miga80_host_drawing_c2p_stats(drawing, &last_c2p);
+        miga80_host_object_stats(drawing, &last_objects);
         surface = miga80_host_drawing_surface(drawing);
         last_planar_checksum = miga80_source_view_checksum(surface->planes[0],
                                                           4U * MIGA80_DRAW_PLANE_BYTES);
@@ -2883,13 +2932,14 @@ static int run_graphics_regression(struct Screen *screen, uint8_t *chunky)
     unsigned int round;
     ULONG baseline = 0U;
     test_graphics = 1;
-    for (round = 0U; round < 3U; ++round) {
+    for (round = 0U; round < 4U; ++round) {
         struct Miga80SourceViewMetrics metrics;
         enum demo_state state = DEMO_STATE_SOURCE;
+        const int objects = round == 0U;
         uint32_t source_checksum;
         const ULONG signals = FindTask(NULL)->tc_SigAlloc;
         workflow_failure = "graphics_source";
-        (void)strcpy(source_buffer, draw_test_source);
+        (void)strcpy(source_buffer, objects ? draw_sprite_source : draw_test_source);
         if (miga80_source_view_render(chunky, DEMO_SCREEN_WIDTH, source_buffer,
                 text_length(source_buffer), &metrics) != MIGA80_SOURCE_VIEW_OK ||
             !publish_canonical(screen, chunky)) {
@@ -2900,12 +2950,14 @@ static int run_graphics_regression(struct Screen *screen, uint8_t *chunky)
         if (!verify_display_palette()) {
             return 0;
         }
-        workflow_failure = "graphics_native";
+        workflow_failure = objects ? "graphics_objects" : "graphics_native";
         if (workflow_key(screen, chunky, &metrics, NULL, &state,
                            DEMO_RAWKEY_F5, 0U) != 0 || state != DEMO_STATE_RESULT ||
-            last_framebuffer_checksum != DRAW_TEST_PIXEL ||
-            last_planar_checksum != DRAW_TEST_PLANAR ||
-            last_planar_lines != DRAW_TEST_LINES || !last_graphics_readback ||
+            last_framebuffer_checksum != (objects ? DRAW_SPRITE_PIXEL : DRAW_TEST_PIXEL) ||
+            last_planar_checksum != (objects ? DRAW_SPRITE_PLANAR : DRAW_TEST_PLANAR) ||
+            last_planar_lines != (objects ? 0U : DRAW_TEST_LINES) || !last_graphics_readback ||
+            (objects && (last_animation_frames != 6U || last_objects.frames != 5U ||
+                last_objects.conversions != 2U || last_c2p.calls != 3U)) ||
             last_runtime.fault_code != 0U) {
             return 0;
         }
@@ -2946,7 +2998,7 @@ static int write_graphics_report(const char *path, int passed)
         write_text(output, "\nplanar_checksum=") && write_hex32(output, last_planar_checksum) &&
         write_text(output, "\nplanar_lines=") && write_decimal(output, last_planar_lines) &&
         (passed ? write_text(output,
-            "\nrounds=3\npixel_pf1=pass\nplanar_pf2=pass\n"
+            "\nrounds=4\npixel_pf1=pass\nplanar_pf2=pass\nobjects_masked=pass\n"
             "copper_palette_banks=pass\ncopper_palette_rgb=pass\n"
             "direct_blitter=pass\nclipping_octants_erase=pass\n"
             "source_return=pass\nctrl_q_exit=pass\nresources_released=pass\n"

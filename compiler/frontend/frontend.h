@@ -82,7 +82,8 @@ enum miga80_ast_kind {
     MIGA80_AST_GT_U32,
     MIGA80_AST_GE_U32,
     MIGA80_AST_NORMALIZE_INTEGER,
-    MIGA80_AST_SIN, MIGA80_AST_COS, MIGA80_AST_TIME, MIGA80_AST_MUSIC_POSITION
+    MIGA80_AST_SIN, MIGA80_AST_COS, MIGA80_AST_TIME, MIGA80_AST_MUSIC_POSITION,
+    MIGA80_AST_SGET
 };
 
 struct miga80_ast_node {
@@ -110,8 +111,20 @@ enum miga80_ast_statement_kind {
     MIGA80_AST_CALL_CLS, MIGA80_AST_CALL_FLIP,
     MIGA80_AST_CALL_COLOR_RESPONSE, MIGA80_AST_CALL_PRINT,
     MIGA80_AST_CALL_MUSIC_PLAY, MIGA80_AST_CALL_MUSIC_STOP, MIGA80_AST_CALL_MUSIC_MUTE,
+    MIGA80_AST_CALL_SPR, MIGA80_AST_CALL_SSET,
+    MIGA80_AST_CALL_PAL, MIGA80_AST_CALL_PALT,
     MIGA80_AST_RETURN
 };
+
+/* Statement intrinsics are contiguous from CALL_PSET to (but excluding)
+ * RETURN. The parser, AST lowering and typed IR validator share one schema.
+ * Literal string resources and symbolic layer names lower to u8 handles. */
+struct miga80_statement_signature {
+    const char *name;
+    unsigned int count;
+    enum miga80_type arguments[MIGA80_MAX_INTRINSIC_ARGUMENTS];
+};
+extern const struct miga80_statement_signature miga80_statement_calls[MIGA80_AST_RETURN];
 
 struct miga80_ast_statement {
     enum miga80_ast_statement_kind kind;

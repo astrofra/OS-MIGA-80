@@ -1052,6 +1052,42 @@ static int lower_block_values(const struct miga80_ir_function *source,
                               instruction->column, diagnostic);
             if (value != MIGA80_INVALID_VALUE) { continue; }
             break;
+        case MIGA80_IR_CALL_SGET:
+        case MIGA80_IR_CALL_PAL:
+        case MIGA80_IR_CALL_PALT: {
+            const int read = instruction->opcode == MIGA80_IR_CALL_SGET;
+            stack_size -= 2U;
+            value = add_value(result, read ? MIGA80_TYPE_U8 : MIGA80_TYPE_VOID,
+                read ? MIGA80_VALUE_CALL_SGET : instruction->opcode == MIGA80_IR_CALL_PAL ?
+                    MIGA80_VALUE_CALL_PAL : MIGA80_VALUE_CALL_PALT,
+                stack[stack_size], stack[stack_size+1U], 0U, 0U,
+                instruction->line, instruction->column, diagnostic);
+            if (!read && value != MIGA80_INVALID_VALUE) { continue; }
+            break;
+        }
+        case MIGA80_IR_CALL_SPR:
+            /* Consume the options from the top of the stack, then commit n,x,y.
+             * All seven expressions have already run in source order. */
+            stack_size -= 2U;
+            value = add_value(result, MIGA80_TYPE_VOID, MIGA80_VALUE_CALL_SPR_FLAGS,
+                stack[stack_size], stack[stack_size+1U], 0U, 0U,
+                instruction->line, instruction->column, diagnostic);
+            if (value == MIGA80_INVALID_VALUE) { break; }
+            stack_size -= 2U;
+            value = add_value(result, MIGA80_TYPE_VOID, MIGA80_VALUE_CALL_SPR_SIZE,
+                stack[stack_size], stack[stack_size+1U], 0U, 0U,
+                instruction->line, instruction->column, diagnostic);
+            if (value == MIGA80_INVALID_VALUE) { break; }
+            /* fall through */
+        case MIGA80_IR_CALL_SSET:
+            stack_size -= 3U;
+            value = add_value(result, MIGA80_TYPE_VOID,
+                instruction->opcode == MIGA80_IR_CALL_SPR ? MIGA80_VALUE_CALL_SPR : MIGA80_VALUE_CALL_SSET,
+                stack[stack_size], stack[stack_size+1U], 0U, 0U,
+                instruction->line, instruction->column, diagnostic);
+            if (value == MIGA80_INVALID_VALUE) { break; }
+            result->values[value].third = stack[stack_size+2U];
+            continue;
         case MIGA80_IR_CALL_PRINT: {
             const unsigned int color = stack[--stack_size];
             const unsigned int y = stack[--stack_size];

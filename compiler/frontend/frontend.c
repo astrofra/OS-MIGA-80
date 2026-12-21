@@ -1344,6 +1344,19 @@ static int parse_primary(struct parser *parser)
                         MIGA80_INVALID_NODE, response, 0U, MIGA80_TYPE_U8);
     }
 
+    if (current_identifier_is(parser, "sget")) {
+        int x, y;
+        parser_advance(parser);
+        if (!expect(parser, TOKEN_LEFT_PAREN)) { return MIGA80_INVALID_NODE; }
+        x = parse_expression(parser);
+        if (!require_type(parser, &x, MIGA80_TYPE_I32, token.line, token.column, "sget x") ||
+            !expect(parser, TOKEN_COMMA)) { return MIGA80_INVALID_NODE; }
+        y = parse_expression(parser);
+        if (!require_type(parser, &y, MIGA80_TYPE_I32, token.line, token.column, "sget y") ||
+            !expect(parser, TOKEN_RIGHT_PAREN)) { return MIGA80_INVALID_NODE; }
+        return add_node(parser, MIGA80_AST_SGET, token.line, token.column,
+                        x, y, 0U, 0U, MIGA80_TYPE_U8);
+    }
     if (current_identifier_is(parser, "music_position")) {
         parser_advance(parser);
         if (!expect(parser, TOKEN_LEFT_PAREN) || !expect(parser, TOKEN_RIGHT_PAREN)) {
@@ -1990,42 +2003,70 @@ static int current_identifier_is(const struct parser *parser,
            token_is_word(&parser->current, name);
 }
 
-static unsigned int parse_graphics_statement(struct parser *parser)
+const struct miga80_statement_signature miga80_statement_calls[MIGA80_AST_RETURN] = {
+    [MIGA80_AST_CALL_PSET] = {"pset", 3U,
+        {MIGA80_TYPE_I32, MIGA80_TYPE_I32, MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_LAYER] = {"layer", 1U,
+        {MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_LINE] = {"line", 5U,
+        {MIGA80_TYPE_I32, MIGA80_TYPE_I32, MIGA80_TYPE_I32, MIGA80_TYPE_I32,
+        MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_TRI] = {"tri", 7U,
+        {MIGA80_TYPE_I32, MIGA80_TYPE_I32, MIGA80_TYPE_I32, MIGA80_TYPE_I32,
+        MIGA80_TYPE_I32, MIGA80_TYPE_I32, MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_CLS] = {"cls", 1U,
+        {MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_FLIP] = {"flip", 0U,
+        {MIGA80_TYPE_NONE}},
+    [MIGA80_AST_CALL_COLOR_RESPONSE] = {"color_response", 1U,
+        {MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_PRINT] = {"print", 4U,
+        {MIGA80_TYPE_U8, MIGA80_TYPE_I32, MIGA80_TYPE_I32, MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_MUSIC_PLAY] = {"music_play", 1U,
+        {MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_MUSIC_STOP] = {"music_stop", 0U,
+        {MIGA80_TYPE_NONE}},
+    [MIGA80_AST_CALL_MUSIC_MUTE] = {"music_mute", 1U,
+        {MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_SPR] = {"spr", 7U,
+        {MIGA80_TYPE_U8, MIGA80_TYPE_I32, MIGA80_TYPE_I32, MIGA80_TYPE_U8,
+        MIGA80_TYPE_U8, MIGA80_TYPE_BOOL, MIGA80_TYPE_BOOL}},
+    [MIGA80_AST_CALL_SSET] = {"sset", 3U,
+        {MIGA80_TYPE_I32, MIGA80_TYPE_I32, MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_PAL] = {"pal", 2U,
+        {MIGA80_TYPE_U8, MIGA80_TYPE_U8}},
+    [MIGA80_AST_CALL_PALT] = {"palt", 2U,
+        {MIGA80_TYPE_U8, MIGA80_TYPE_BOOL}},
+};
+
+/* All other identifiers in statement position start an assignment. */
+static unsigned int parse_identifier_statement(struct parser *parser)
 {
     const struct token call = parser->current;
-    const int is_play = current_identifier_is(parser, "music_play");
-    const int is_stop = current_identifier_is(parser, "music_stop");
-    const int is_mute = current_identifier_is(parser, "music_mute");
-    const int is_layer = current_identifier_is(parser, "layer");
-    const int is_line = current_identifier_is(parser, "line");
-    const int is_tri = current_identifier_is(parser, "tri");
-    const int is_cls = current_identifier_is(parser, "cls");
-    const int is_flip = current_identifier_is(parser, "flip");
-    const int is_response = current_identifier_is(parser, "color_response");
-    const int is_print = current_identifier_is(parser, "print");
-    const unsigned int count = is_stop ? 0U : is_play || is_mute || is_response ? 1U : is_flip ? 0U :
-        is_cls || is_layer ? 1U : is_print ? 4U : is_tri ? 7U : is_line ? 5U : 3U;
-    const enum miga80_ast_statement_kind kind = is_play ? MIGA80_AST_CALL_MUSIC_PLAY :
-        is_stop ? MIGA80_AST_CALL_MUSIC_STOP : is_mute ? MIGA80_AST_CALL_MUSIC_MUTE : is_flip ? MIGA80_AST_CALL_FLIP :
-        is_cls ? MIGA80_AST_CALL_CLS : is_response ? MIGA80_AST_CALL_COLOR_RESPONSE :
-        is_print ? MIGA80_AST_CALL_PRINT : is_layer
-        ? MIGA80_AST_CALL_LAYER : is_tri ? MIGA80_AST_CALL_TRI : is_line ? MIGA80_AST_CALL_LINE
-                                        : MIGA80_AST_CALL_PSET;
+    enum miga80_ast_statement_kind kind;
+    const struct miga80_statement_signature *signature;
+    unsigned int count;
     unsigned int statement_index;
     unsigned int argument;
     int arguments[MIGA80_MAX_INTRINSIC_ARGUMENTS];
 
+    for (kind = MIGA80_AST_CALL_PSET; kind < MIGA80_AST_RETURN; ++kind) {
+        if (current_identifier_is(parser, miga80_statement_calls[kind].name)) { break; }
+    }
+    if (kind == MIGA80_AST_RETURN) { return parse_assignment(parser); }
+    signature = &miga80_statement_calls[kind];
+    count = signature->count;
     parser_advance(parser);
     if (!expect(parser, TOKEN_LEFT_PAREN)) {
         return MIGA80_INVALID_STATEMENT;
     }
     for (argument = 0U; argument < count; ++argument) {
-        if (is_play || (is_print && argument == 0U)) {
+        if (kind == MIGA80_AST_CALL_MUSIC_PLAY || (kind == MIGA80_AST_CALL_PRINT && argument == 0U)) {
             int index;
             if (parser->current.kind != TOKEN_STRING_LITERAL) {
                 set_diagnostic(parser->diagnostic, call.line, call.column,
                                "%s requires a literal string",
-                               is_play ? "music_play" : "print");
+                               signature->name);
                 parser->failed = 1;
                 return MIGA80_INVALID_STATEMENT;
             }
@@ -2035,34 +2076,43 @@ static unsigned int parse_graphics_statement(struct parser *parser)
                 call.line, call.column, MIGA80_INVALID_NODE, MIGA80_INVALID_NODE,
                 (uint32_t)index, 0U, MIGA80_TYPE_U8);
             parser_advance(parser);
-        } else if (is_layer) {
+        } else if (kind == MIGA80_AST_CALL_LAYER) {
             const int planar = current_identifier_is(parser, "PLANAR");
-            if (!planar && !current_identifier_is(parser, "PIXEL")) {
+            const int objects = current_identifier_is(parser, "OBJECTS");
+            if (!planar && !objects && !current_identifier_is(parser, "PIXEL")) {
                 set_diagnostic(parser->diagnostic, parser->current.line,
                                parser->current.column,
-                               "layer requires PLANAR or PIXEL");
+                               "layer requires PLANAR, PIXEL or OBJECTS");
                 parser->failed = 1;
                 return MIGA80_INVALID_STATEMENT;
             }
             arguments[argument] = add_node(parser, MIGA80_AST_LITERAL_I32,
                 parser->current.line, parser->current.column,
                 MIGA80_INVALID_NODE, MIGA80_INVALID_NODE,
-                planar ? MIGA80_LAYER_PLANAR : MIGA80_LAYER_PIXEL,
+                planar ? MIGA80_LAYER_PLANAR : objects ? MIGA80_LAYER_OBJECTS : MIGA80_LAYER_PIXEL,
                 0U, MIGA80_TYPE_U8);
             parser_advance(parser);
         } else {
             arguments[argument] = parse_expression(parser);
-            const enum miga80_type required =
-                is_response ? MIGA80_TYPE_U8 :
-                is_print && argument == 0U ? MIGA80_TYPE_U8 :
-                argument + 1U == count ? MIGA80_TYPE_U8 : MIGA80_TYPE_I32;
-            if (!require_type(parser, &arguments[argument], required,
+            if (!require_type(parser, &arguments[argument], signature->arguments[argument],
                                call.line, call.column, "drawing argument")) {
                 return MIGA80_INVALID_STATEMENT;
             }
         }
-        if (arguments[argument] == MIGA80_INVALID_NODE ||
-            (argument + 1U < count && !expect(parser, TOKEN_COMMA))) {
+        if (arguments[argument] == MIGA80_INVALID_NODE) { return MIGA80_INVALID_STATEMENT; }
+        /* Normalize the optional cell counts and mirrors before lowering. */
+        if (kind == MIGA80_AST_CALL_SPR && argument >= 2U && parser->current.kind == TOKEN_RIGHT_PAREN) {
+            while (++argument < count) {
+                const int mirror = argument >= 5U;
+                arguments[argument] = add_node(parser,
+                    mirror ? MIGA80_AST_LITERAL_BOOL : MIGA80_AST_LITERAL_I32,
+                    call.line, call.column, MIGA80_INVALID_NODE, MIGA80_INVALID_NODE,
+                    mirror ? 0U : 1U, 0U, mirror ? MIGA80_TYPE_BOOL : MIGA80_TYPE_U8);
+                if (arguments[argument] == MIGA80_INVALID_NODE) { return MIGA80_INVALID_STATEMENT; }
+            }
+            break;
+        }
+        if (argument + 1U < count && !expect(parser, TOKEN_COMMA)) {
             return MIGA80_INVALID_STATEMENT;
         }
     }
@@ -2125,20 +2175,8 @@ static int parse_control_statement_list(struct parser *parser,
         } else if (parser->current.kind == TOKEN_BREAK ||
                    parser->current.kind == TOKEN_CONTINUE) {
             statement = parse_loop_control_statement(parser);
-        } else if (current_identifier_is(parser, "pset") ||
-                   current_identifier_is(parser, "layer") ||
-                   current_identifier_is(parser, "line") ||
-                   current_identifier_is(parser, "tri") ||
-                   current_identifier_is(parser, "cls") ||
-                   current_identifier_is(parser, "flip") ||
-                   current_identifier_is(parser, "color_response") ||
-                   current_identifier_is(parser, "print") ||
-                   current_identifier_is(parser, "music_play") ||
-                   current_identifier_is(parser, "music_stop") ||
-                   current_identifier_is(parser, "music_mute")) {
-            statement = parse_graphics_statement(parser);
         } else {
-            statement = parse_assignment(parser);
+            statement = parse_identifier_statement(parser);
         }
         if (!append_statement(parser, list, statement)) {
             return 0;
@@ -2310,20 +2348,8 @@ int miga80_parse_function(const char *source, size_t source_size,
         } else if (parser.current.kind == TOKEN_BREAK ||
                    parser.current.kind == TOKEN_CONTINUE) {
             statement = parse_loop_control_statement(&parser);
-        } else if (current_identifier_is(&parser, "pset") ||
-                   current_identifier_is(&parser, "layer") ||
-                   current_identifier_is(&parser, "line") ||
-                   current_identifier_is(&parser, "tri") ||
-                   current_identifier_is(&parser, "cls") ||
-                   current_identifier_is(&parser, "flip") ||
-                   current_identifier_is(&parser, "color_response") ||
-                   current_identifier_is(&parser, "print") ||
-                   current_identifier_is(&parser, "music_play") ||
-                   current_identifier_is(&parser, "music_stop") ||
-                   current_identifier_is(&parser, "music_mute")) {
-            statement = parse_graphics_statement(&parser);
         } else {
-            statement = parse_assignment(&parser);
+            statement = parse_identifier_statement(&parser);
         }
         if (!append_statement(&parser, &body, statement)) {
             return 0;

@@ -12,6 +12,7 @@
 #include <proto/timer.h>
 
 #include "demo/drawing_host.h"
+#include "graphics/sprites.h"
 #include "demo/animation.h"
 #include "compiler/frontend/frontend.h"
 #include "graphics/c2p4_reference.h"
@@ -30,6 +31,11 @@ struct draw_command {
     UWORD pixel;
 };
 
+struct pf1_buffer {
+    unsigned int left, top, right, bottom; /* half-open, x measured in words */
+    int stale;
+};
+
 struct miga80_host_drawing {
     struct miga80_draw_surface surface;
     struct Task *owner;
@@ -44,6 +50,11 @@ struct miga80_host_drawing {
     struct miga80_animation *animation;
     enum miga80_c2p_backend backend;
     struct miga80_c2p_stats c2p;
+    struct miga80_object_stats objects;
+    struct miga80_bob_cache *cache;
+    struct miga80_bob batch[MIGA80_BOB_BATCH];
+    struct pf1_buffer pf1[2];
+    int pixel_present;
     struct Screen *screen;
     const struct miga80_ast_function *ast;
     ULONG response;
@@ -422,6 +433,88 @@ static void preserve_planar_frame(struct miga80_host_drawing *drawing)
     drawing->planar_dirty = 0U;
 }
 
+/* PF1 is shared by the chunky image and the transient objects. A back
+ * buffer only needs to lose the objects drawn into that same buffer two
+ * flips ago. PF2, including its palette and mountains, is never touched. */
+static UWORD begin_objects(void)
+{
+    UWORD saved;
+    OwnBlitter();
+    WaitBlit();
+    Forbid();
+    saved = draw_custom->dmaconr;
+    draw_custom->dmacon = DMAF_SETCLR | DMAF_BLITTER | DMAF_BLITHOG;
+    draw_custom->bltcon1 = 0U;
+    draw_custom->bltafwm = draw_custom->bltalwm = 0xffffU;
+    return saved;
+}
+
+static void end_objects(UWORD saved)
+{
+    wait_blitter();
+    draw_custom->dmacon = (UWORD)((DMAF_BLITTER | DMAF_BLITHOG) & ~saved);
+    DisownBlitter();
+    Permit();
+}
+
+static void erase_objects(struct BitMap *bitmap, const struct pf1_buffer *back)
+{
+    const unsigned int width = back->right - back->left;
+    const unsigned int height = back->bottom - back->top;
+    const ULONG offset = back->top * 32U + back->left * 2U;
+    unsigned int plane;
+    UWORD saved = begin_objects();
+    draw_custom->bltcon0 = DEST;
+    draw_custom->bltdmod = (UWORD)(32U - 2U * width);
+    for (plane = 0U; plane < 4U; ++plane) {
+        wait_blitter();
+        draw_custom->bltdpt = bitmap->Planes[2U * plane] + offset;
+        draw_custom->bltsize = (UWORD)((height << 6) | width);
+    }
+    end_objects(saved);
+}
+
+static void draw_objects(struct miga80_host_drawing *drawing, struct BitMap *bitmap,
+                         struct pf1_buffer *back)
+{
+    const struct miga80_sprites *sprites = drawing->surface.sprites;
+    unsigned int first = 0U;
+    back->left = 16U;
+    back->top = 256U;
+    back->right = back->bottom = 0U;
+    if (sprites == NULL || !sprites->count) { return; }
+    while (first < sprites->count) {
+        unsigned int i, plane;
+        /* Prepare outside the critical section. No worker allocations or DMA. */
+        const unsigned int count = miga80_bob_batch(drawing->cache, sprites, first,
+                                                     drawing->batch);
+        const UWORD saved = begin_objects();
+        draw_custom->bltcon0 = SRCA | SRCB | SRCC | DEST | 0xcaU;
+        for (i = 0U; i < count; ++i) {
+            const struct miga80_bob *b = &drawing->batch[i];
+            const ULONG offset = b->y * 32U + b->x * 2U;
+            if (b->x < back->left) { back->left = b->x; }
+            if (b->y < back->top) { back->top = b->y; }
+            if (b->x + b->width > back->right) { back->right = b->x + b->width; }
+            if (b->y + b->height > back->bottom) { back->bottom = b->y + b->height; }
+            wait_blitter();
+            draw_custom->bltamod = draw_custom->bltbmod = (UWORD)(2U * (b->stride - b->width));
+            draw_custom->bltcmod = draw_custom->bltdmod = (UWORD)(32U - 2U * b->width);
+            for (plane = 0U; plane < 4U; ++plane) {
+                if (plane != 0U) { wait_blitter(); }
+                draw_custom->bltapt = b->mask;
+                draw_custom->bltbpt = b->mask + (plane + 1U) * b->plane_words;
+                draw_custom->bltcpt = draw_custom->bltdpt = bitmap->Planes[2U * plane] + offset;
+                draw_custom->bltsize = (UWORD)((b->height << 6) | b->width);
+            }
+        }
+        end_objects(saved);
+        first += count;
+    }
+    drawing->objects.count += first;
+    ++drawing->objects.frames;
+}
+
 static int service_drawing(void *data, ULONG signals)
 {
     struct miga80_host_drawing *drawing = data;
@@ -433,8 +526,14 @@ static int service_drawing(void *data, ULONG signals)
         uint8_t *front[4];
         unsigned int plane;
         struct BitMap *bitmap = miga80_animation_back(drawing->animation);
+        struct pf1_buffer *back = &drawing->pf1[miga80_animation_frames(drawing->animation) & 1U];
         miga80_host_drawing_flush(drawing);
         if (drawing->surface.pixel_written) {
+            drawing->pixel_present = drawing->surface.pixel_written != MIGA80_PIXEL_CLEARED;
+            drawing->pf1[0].stale = drawing->pf1[1].stale = 1;
+            drawing->surface.pixel_written = 0U;
+        }
+        if (drawing->pixel_present && (back->stale || back->right != 0U)) {
             struct EClockVal start, end;
             ULONG ticks;
             enum Miga80C2P4Status status;
@@ -451,7 +550,19 @@ static int service_drawing(void *data, ULONG signals)
             if (ticks > drawing->c2p.maximum) { drawing->c2p.maximum = ticks; }
             drawing->c2p.ticks += ticks;
             ++drawing->c2p.calls;
+            if (drawing->surface.sprites != NULL && drawing->surface.sprites->count) {
+                ++drawing->objects.conversions;
+            }
+        } else if (!drawing->pixel_present && (back->stale || back->right != 0U)) {
+            if (back->stale) {
+                back->left = back->top = 0U;
+                back->right = 16U;
+                back->bottom = 256U;
+            }
+            erase_objects(bitmap, back);
         }
+        back->stale = 0;
+        draw_objects(drawing, bitmap, back);
         if (!miga80_animation_request(drawing->animation)) { return 0; }
         drawing->pending = 3U;
     } else if (drawing->pending == 4U) {
@@ -464,6 +575,12 @@ static int service_drawing(void *data, ULONG signals)
         drawing->pending = 0U;
     }
     if (drawing->pending == 3U && miga80_animation_poll(drawing->animation)) {
+        if (drawing->surface.sprites != NULL && drawing->surface.sprites->count) {
+            drawing->objects.last_q16 = miga80_animation_time(drawing->animation);
+            if (drawing->objects.frames == 1U) {
+                drawing->objects.first_q16 = drawing->objects.last_q16;
+            }
+        }
         set_back_planes(drawing);
         preserve_planar_frame(drawing);
         drawing->pending = 0U;
@@ -529,6 +646,21 @@ static void submit_text(void *owner, const struct miga80_draw_text *text)
     submit_owner_request(drawing, 5U);
 }
 
+int miga80_host_drawing_sprites(struct miga80_host_drawing *drawing, int animated)
+{
+    drawing->surface.sprites = AllocMem(sizeof(*drawing->surface.sprites), MEMF_PUBLIC);
+    if (drawing->surface.sprites == NULL) { return 0; }
+    miga80_sprites_init(drawing->surface.sprites);
+    if (animated) {
+        drawing->cache = AllocMem(sizeof(*drawing->cache), MEMF_CHIP | MEMF_CLEAR);
+        if (drawing->cache == NULL) { return 0; }
+    }
+    return 1;
+}
+
+void miga80_host_object_stats(struct miga80_host_drawing *drawing,
+    struct miga80_object_stats *stats) { *stats = drawing->objects; }
+
 int miga80_host_drawing_animate(struct miga80_host_drawing *drawing,
     struct Screen *screen, struct miga80_supervisor_events *events)
 {
@@ -539,15 +671,37 @@ int miga80_host_drawing_animate(struct miga80_host_drawing *drawing,
     return 1;
 }
 
-void miga80_host_drawing_finish(struct miga80_host_drawing *drawing)
+void miga80_host_drawing_finish(struct miga80_host_drawing *drawing, int keep_frame)
 {
     unsigned int plane;
+    if (keep_frame && drawing->surface.sprites != NULL && drawing->surface.sprites->count) {
+        miga80_sprites_flatten(drawing->surface.sprites, drawing->surface.pixels);
+        drawing->surface.sprites->count = 0U;
+        drawing->surface.pixel_written = 1U;
+    }
     if (drawing->animation == NULL) { return; }
     while (!miga80_animation_poll(drawing->animation)) {
         Wait(miga80_animation_signals(drawing->animation));
     }
     drawing->frames = miga80_animation_frames(drawing->animation);
     drawing->elapsed = miga80_animation_time(drawing->animation);
+    if (keep_frame && drawing->frames && !drawing->surface.pixel_written) {
+        const struct pf1_buffer *last = &drawing->pf1[(drawing->frames - 1U) & 1U];
+        if (last->right != 0U) {
+            unsigned int x, y;
+            /* Keep exactly the last published BOBs when restoring the editor. */
+            for (plane = 0U; plane < 4U; ++plane) {
+                drawing->surface.planes[plane] =
+                    miga80_animation_front(drawing->animation)->Planes[2U * plane];
+            }
+            for (y = last->top; y < last->bottom; ++y) {
+                for (x = last->left * 16U; x < last->right * 16U; ++x) {
+                    drawing->surface.pixels[y * 256U + x] =
+                        miga80_draw_planar_pixel(&drawing->surface, x, y);
+                }
+            }
+        }
+    }
     for (plane = 0U; plane < 4U; ++plane) {
         UBYTE *destination = drawing->storage + plane * MIGA80_DRAW_PLANE_BYTES;
         if (drawing->frames != 0U) {
@@ -652,7 +806,7 @@ ULONG miga80_host_drawing_triangles(struct miga80_host_drawing *drawing)
 void miga80_host_drawing_destroy(struct miga80_host_drawing *drawing)
 {
     WaitBlit();
-    miga80_host_drawing_finish(drawing);
+    miga80_host_drawing_finish(drawing, 0);
     restore_editor_palette(drawing);
     drawing->pending = 0U;
     if (drawing->request_bit >= 0) {
@@ -664,6 +818,10 @@ void miga80_host_drawing_destroy(struct miga80_host_drawing *drawing)
     }
     if (drawing->triangle_mask != NULL) {
         FreeMem(drawing->triangle_mask, MIGA80_DRAW_PLANE_BYTES);
+    }
+    if (drawing->cache != NULL) { FreeMem(drawing->cache, sizeof(*drawing->cache)); }
+    if (drawing->surface.sprites != NULL) {
+        FreeMem(drawing->surface.sprites, sizeof(*drawing->surface.sprites));
     }
     FreeMem(drawing, sizeof(*drawing));
 }

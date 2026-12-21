@@ -71,6 +71,7 @@ void miga80_draw_triangle(struct miga80_draw_surface *surface,
 {
     struct miga80_draw_spans *spans = &surface->spans;
     unsigned int y;
+    if (surface->layer == MIGA80_LAYER_OBJECTS) { return; }
     if (surface->layer == MIGA80_LAYER_PLANAR && surface->planar_tri != NULL) {
         surface->planar_tri(surface->owner, triangle);
         return;

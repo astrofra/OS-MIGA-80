@@ -1,4 +1,5 @@
 #include "graphics/drawing.h"
+#include "graphics/sprites.h"
 #include <string.h>
 
 static unsigned int outcode(int32_t x, int32_t y)
@@ -63,7 +64,7 @@ int miga80_draw_clip_line(struct miga80_draw_line *line)
 
 void miga80_draw_select(struct miga80_draw_surface *surface, uint32_t layer)
 {
-    if (layer == MIGA80_LAYER_PLANAR || layer == MIGA80_LAYER_PIXEL) {
+    if (layer == MIGA80_LAYER_PLANAR || layer == MIGA80_LAYER_PIXEL || layer == MIGA80_LAYER_OBJECTS) {
         surface->layer = layer;
     }
 }
@@ -79,6 +80,7 @@ void miga80_draw_pset(struct miga80_draw_surface *surface,
         surface->pixels[y * MIGA80_DRAW_WIDTH + x] = (uint8_t)color;
         return;
     }
+    if (surface->layer == MIGA80_LAYER_OBJECTS) { return; }
     if (surface->planar_pset != 0) {
         surface->planar_pset(surface->owner, x, y, color);
     } else {
@@ -148,7 +150,7 @@ void miga80_draw_line_end(struct miga80_draw_surface *surface,
         surface->line_x0, surface->line_y0, (int32_t)x, (int32_t)y,
         surface->line_color
     };
-    if (!miga80_draw_clip_line(&line)) {
+    if (surface->layer == MIGA80_LAYER_OBJECTS || !miga80_draw_clip_line(&line)) {
         return;
     }
     if (surface->layer == MIGA80_LAYER_PLANAR && surface->planar_line != 0) {
@@ -179,7 +181,9 @@ void miga80_draw_clear(struct miga80_draw_surface *surface, uint32_t color)
     if (color > 15U) { return; }
     if (surface->layer == MIGA80_LAYER_PIXEL) {
         memset(surface->pixels, (int)color, MIGA80_DRAW_WIDTH * MIGA80_DRAW_HEIGHT);
-        surface->pixel_written = 1U;
+        surface->pixel_written = color == 0U ? MIGA80_PIXEL_CLEARED : 1U;
+    } else if (surface->layer == MIGA80_LAYER_OBJECTS) {
+        if (surface->sprites != NULL) { surface->sprites->count = 0U; }
     } else if (surface->clear != NULL) {
         surface->clear(surface->owner, color);
     } else {
@@ -193,6 +197,7 @@ void miga80_draw_clear(struct miga80_draw_surface *surface, uint32_t color)
 void miga80_draw_flip(struct miga80_draw_surface *surface)
 {
     if (surface->flip != NULL) { surface->flip(surface->owner); }
+    if (surface->sprites != NULL) { surface->sprites->count = 0U; }
 }
 uint32_t miga80_draw_time(struct miga80_draw_surface *surface)
 {
@@ -222,7 +227,7 @@ void miga80_draw_print_end(struct miga80_draw_surface *surface,
         surface->text_resource, surface->text_x, surface->text_y, color,
         surface->layer
     };
-    if (color < 16U && surface->text != NULL) {
+    if (surface->layer != MIGA80_LAYER_OBJECTS && color < 16U && surface->text != NULL) {
         surface->text(surface->owner, &text);
     }
 }

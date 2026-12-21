@@ -608,6 +608,28 @@ int miga80_emit_gnu_m68k(FILE *output,
                 MIGA80_ABI_RUNTIME_LINE_START_HANDLER_OFFSET,
                 MIGA80_ABI_RUNTIME_LINE_END_HANDLER_OFFSET);
             break;
+        case MIGA80_IR_CALL_SGET:
+        case MIGA80_IR_CALL_PAL:
+        case MIGA80_IR_CALL_PALT:
+            success = output_line(output,
+                "        move.l  (%%a7)+,%%d1\n        move.l  (%%a7)+,%%d0\n"
+                "        movea.l %u(%%a5),%%a0\n        jsr     (%%a0)\n",
+                instruction->opcode == MIGA80_IR_CALL_SGET ? MIGA80_ABI_RUNTIME_SGET_HANDLER_OFFSET :
+                instruction->opcode == MIGA80_IR_CALL_PAL ? MIGA80_ABI_RUNTIME_PAL_HANDLER_OFFSET :
+                    MIGA80_ABI_RUNTIME_PALT_HANDLER_OFFSET) &&
+                (instruction->opcode != MIGA80_IR_CALL_SGET ||
+                 output_line(output, "        move.l  %%d0,-(%%a7)\n"));
+            break;
+        case MIGA80_IR_CALL_SPR:
+            success = output_line(output,
+                "        move.l  (%%a7)+,%%d1\n        move.l  (%%a7)+,%%d0\n"
+                "        movea.l %u(%%a5),%%a0\n        jsr     (%%a0)\n"
+                "        move.l  (%%a7)+,%%d1\n        move.l  (%%a7)+,%%d0\n"
+                "        movea.l %u(%%a5),%%a0\n        jsr     (%%a0)\n",
+                MIGA80_ABI_RUNTIME_SPR_FLAGS_HANDLER_OFFSET, MIGA80_ABI_RUNTIME_SPR_SIZE_HANDLER_OFFSET);
+            if (!success) { break; }
+            /* fall through */
+        case MIGA80_IR_CALL_SSET:
         case MIGA80_IR_CALL_PSET:
             success = output_line(
                 output,
@@ -616,7 +638,9 @@ int miga80_emit_gnu_m68k(FILE *output,
                 "        move.l  (%%a7)+,%%d0\n"
                 "        movea.l %u(%%a5),%%a0\n"
                 "        jsr     (%%a0)\n",
-                MIGA80_ABI_RUNTIME_PSET_HANDLER_OFFSET);
+                instruction->opcode == MIGA80_IR_CALL_SPR ? MIGA80_ABI_RUNTIME_SPR_HANDLER_OFFSET :
+                instruction->opcode == MIGA80_IR_CALL_SSET ? MIGA80_ABI_RUNTIME_SSET_HANDLER_OFFSET :
+                    MIGA80_ABI_RUNTIME_PSET_HANDLER_OFFSET);
             break;
         case MIGA80_IR_RETURN:
             if (instruction->type == MIGA80_TYPE_VOID) {

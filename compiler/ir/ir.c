@@ -48,6 +48,11 @@ static int lower_node(const struct miga80_ast_function *ast, int node_index,
     }
     node = &ast->nodes[node_index];
     switch (node->kind) {
+    case MIGA80_AST_SGET:
+        return lower_node(ast, node->left, ir, diagnostic) &&
+               lower_node(ast, node->right, ir, diagnostic) &&
+               emit_instruction(ir, MIGA80_IR_CALL_SGET, MIGA80_TYPE_U8,
+                                2U, node->line, node->column, diagnostic);
     case MIGA80_AST_MUSIC_POSITION:
         return emit_instruction(ir, MIGA80_IR_CALL_MUSIC_POSITION, MIGA80_TYPE_I32,
                                 0U, node->line, node->column, diagnostic);
@@ -400,6 +405,33 @@ static int build_control_funnel(
     return patch_edge(context, &pending, target);
 }
 
+static const enum miga80_ir_opcode statement_opcodes[MIGA80_AST_RETURN] = {
+    [MIGA80_AST_CALL_PSET] = MIGA80_IR_CALL_PSET,
+    [MIGA80_AST_CALL_LAYER] = MIGA80_IR_CALL_LAYER,
+    [MIGA80_AST_CALL_LINE] = MIGA80_IR_CALL_LINE,
+    [MIGA80_AST_CALL_TRI] = MIGA80_IR_CALL_TRI,
+    [MIGA80_AST_CALL_CLS] = MIGA80_IR_CALL_CLS,
+    [MIGA80_AST_CALL_FLIP] = MIGA80_IR_CALL_FLIP,
+    [MIGA80_AST_CALL_COLOR_RESPONSE] = MIGA80_IR_CALL_COLOR_RESPONSE,
+    [MIGA80_AST_CALL_PRINT] = MIGA80_IR_CALL_PRINT,
+    [MIGA80_AST_CALL_MUSIC_PLAY] = MIGA80_IR_CALL_MUSIC_PLAY,
+    [MIGA80_AST_CALL_MUSIC_STOP] = MIGA80_IR_CALL_MUSIC_STOP,
+    [MIGA80_AST_CALL_MUSIC_MUTE] = MIGA80_IR_CALL_MUSIC_MUTE,
+    [MIGA80_AST_CALL_SPR] = MIGA80_IR_CALL_SPR,
+    [MIGA80_AST_CALL_SSET] = MIGA80_IR_CALL_SSET,
+    [MIGA80_AST_CALL_PAL] = MIGA80_IR_CALL_PAL,
+    [MIGA80_AST_CALL_PALT] = MIGA80_IR_CALL_PALT,
+};
+
+static const struct miga80_statement_signature *statement_signature(enum miga80_ir_opcode opcode)
+{
+    unsigned int kind;
+    for (kind = MIGA80_AST_CALL_PSET; kind < MIGA80_AST_RETURN; ++kind) {
+        if (opcode == statement_opcodes[kind]) { return &miga80_statement_calls[kind]; }
+    }
+    return NULL;
+}
+
 static int lower_statement_list(struct lower_context *context,
                                 unsigned int statement_index,
                                 unsigned int *current_block)
@@ -443,35 +475,9 @@ static int lower_statement_list(struct lower_context *context,
                                   statement->column, context->diagnostic)) {
                 return 0;
             }
-        } else if (statement->kind == MIGA80_AST_CALL_MUSIC_PLAY ||
-                   statement->kind == MIGA80_AST_CALL_MUSIC_STOP ||
-                   statement->kind == MIGA80_AST_CALL_MUSIC_MUTE ||
-                   statement->kind == MIGA80_AST_CALL_PSET ||
-                   statement->kind == MIGA80_AST_CALL_LAYER ||
-                   statement->kind == MIGA80_AST_CALL_LINE ||
-                   statement->kind == MIGA80_AST_CALL_TRI ||
-                   statement->kind == MIGA80_AST_CALL_CLS ||
-                   statement->kind == MIGA80_AST_CALL_FLIP ||
-                   statement->kind == MIGA80_AST_CALL_COLOR_RESPONSE ||
-                   statement->kind == MIGA80_AST_CALL_PRINT) {
-            const unsigned int count = statement->kind == MIGA80_AST_CALL_MUSIC_STOP ? 0U :
-                statement->kind == MIGA80_AST_CALL_MUSIC_PLAY || statement->kind == MIGA80_AST_CALL_MUSIC_MUTE ? 1U :
-                statement->kind == MIGA80_AST_CALL_FLIP ? 0U :
-                statement->kind == MIGA80_AST_CALL_CLS || statement->kind == MIGA80_AST_CALL_COLOR_RESPONSE ? 1U :
-                statement->kind == MIGA80_AST_CALL_PRINT ? 4U : statement->kind == MIGA80_AST_CALL_LAYER
-                ? 1U : statement->kind == MIGA80_AST_CALL_TRI ? 7U : statement->kind == MIGA80_AST_CALL_LINE ? 5U : 3U;
-            const enum miga80_ir_opcode opcode =
-                statement->kind == MIGA80_AST_CALL_MUSIC_PLAY ? MIGA80_IR_CALL_MUSIC_PLAY :
-                statement->kind == MIGA80_AST_CALL_MUSIC_STOP ? MIGA80_IR_CALL_MUSIC_STOP :
-                statement->kind == MIGA80_AST_CALL_MUSIC_MUTE ? MIGA80_IR_CALL_MUSIC_MUTE :
-                statement->kind == MIGA80_AST_CALL_FLIP ? MIGA80_IR_CALL_FLIP :
-                statement->kind == MIGA80_AST_CALL_CLS ? MIGA80_IR_CALL_CLS :
-                statement->kind == MIGA80_AST_CALL_COLOR_RESPONSE ? MIGA80_IR_CALL_COLOR_RESPONSE :
-                statement->kind == MIGA80_AST_CALL_PRINT ? MIGA80_IR_CALL_PRINT :
-                statement->kind == MIGA80_AST_CALL_LAYER ? MIGA80_IR_CALL_LAYER :
-                statement->kind == MIGA80_AST_CALL_TRI ? MIGA80_IR_CALL_TRI :
-                statement->kind == MIGA80_AST_CALL_LINE ? MIGA80_IR_CALL_LINE :
-                                                        MIGA80_IR_CALL_PSET;
+        } else if (statement->kind >= MIGA80_AST_CALL_PSET && statement->kind < MIGA80_AST_RETURN) {
+            const unsigned int count = miga80_statement_calls[statement->kind].count;
+            const enum miga80_ir_opcode opcode = statement_opcodes[statement->kind];
             unsigned int argument;
 
             if (statement->argument_count != count) {
@@ -960,6 +966,14 @@ static int validate_block_stack(const struct miga80_ir_function *ir,
             --stack_size;
             stack[stack_size - 1U] =
                 comparison ? MIGA80_TYPE_BOOL : operand_type;
+        } else if (instruction->opcode == MIGA80_IR_CALL_SGET) {
+            if (instruction->type != MIGA80_TYPE_U8 || instruction->operand != 2U ||
+                stack_size < 2U || stack[stack_size - 1U] != MIGA80_TYPE_I32 ||
+                stack[stack_size - 2U] != MIGA80_TYPE_I32) {
+                return fail(diagnostic, instruction->line, instruction->column, "invalid sget call");
+            }
+            --stack_size;
+            stack[stack_size - 1U] = MIGA80_TYPE_U8;
         } else if (instruction->opcode == MIGA80_IR_CALL_MUSIC_POSITION) {
             if (instruction->type != MIGA80_TYPE_I32 || instruction->operand != 0U || stack_size == MIGA80_MAX_IR_STACK) {
                 return fail(diagnostic, instruction->line, instruction->column, "invalid music_position call");
@@ -977,36 +991,18 @@ static int validate_block_stack(const struct miga80_ir_function *ir,
                             "typed IR math/clock call has invalid arguments");
             }
             if (clock) { stack[stack_size++] = MIGA80_TYPE_FIX; }
-        } else if (instruction->opcode == MIGA80_IR_CALL_MUSIC_PLAY ||
-                   instruction->opcode == MIGA80_IR_CALL_MUSIC_STOP ||
-                   instruction->opcode == MIGA80_IR_CALL_MUSIC_MUTE ||
-                   instruction->opcode == MIGA80_IR_CALL_PSET ||
-                   instruction->opcode == MIGA80_IR_CALL_LAYER ||
-                   instruction->opcode == MIGA80_IR_CALL_LINE ||
-                   instruction->opcode == MIGA80_IR_CALL_TRI ||
-                   instruction->opcode == MIGA80_IR_CALL_CLS ||
-                   instruction->opcode == MIGA80_IR_CALL_FLIP ||
-                   instruction->opcode == MIGA80_IR_CALL_COLOR_RESPONSE ||
-                   instruction->opcode == MIGA80_IR_CALL_PRINT) {
-            const unsigned int count = instruction->opcode == MIGA80_IR_CALL_MUSIC_STOP ? 0U :
-                instruction->opcode == MIGA80_IR_CALL_MUSIC_PLAY || instruction->opcode == MIGA80_IR_CALL_MUSIC_MUTE ? 1U :
-                instruction->opcode == MIGA80_IR_CALL_FLIP ? 0U :
-                instruction->opcode == MIGA80_IR_CALL_CLS || instruction->opcode == MIGA80_IR_CALL_COLOR_RESPONSE ? 1U :
-                instruction->opcode == MIGA80_IR_CALL_PRINT ? 4U : instruction->opcode == MIGA80_IR_CALL_LAYER
-                ? 1U : instruction->opcode == MIGA80_IR_CALL_TRI ? 7U : instruction->opcode == MIGA80_IR_CALL_LINE ? 5U : 3U;
+        } else if (instruction->opcode >= MIGA80_IR_CALL_PSET &&
+                   instruction->opcode < MIGA80_IR_BRANCH_FALSE) {
+            const struct miga80_statement_signature *signature = statement_signature(instruction->opcode);
             unsigned int argument;
 
-            if (instruction->type != MIGA80_TYPE_VOID ||
-                instruction->operand != count || stack_size != count) {
+            if (signature == NULL || instruction->type != MIGA80_TYPE_VOID ||
+                instruction->operand != signature->count || stack_size != signature->count) {
                 return fail(diagnostic, instruction->line, instruction->column,
                             "typed IR drawing call has invalid arguments");
             }
-            for (argument = 0U; argument < count; ++argument) {
-                const enum miga80_type expected =
-                    (instruction->opcode == MIGA80_IR_CALL_PRINT && argument == 0U) ||
-                    instruction->opcode == MIGA80_IR_CALL_COLOR_RESPONSE ||
-                    argument + 1U == count ? MIGA80_TYPE_U8 : MIGA80_TYPE_I32;
-                if (stack[argument] != expected) {
+            for (argument = 0U; argument < signature->count; ++argument) {
+                if (stack[argument] != signature->arguments[argument]) {
                     return fail(diagnostic, instruction->line,
                                 instruction->column,
                                 "typed IR drawing call has invalid types");
@@ -1466,6 +1462,32 @@ int miga80_evaluate_ir_with_runtime(
                                 "color_response runtime failed");
                 }
                 break;
+            case MIGA80_IR_CALL_SGET:
+                if (runtime == NULL || runtime->sget == NULL) {
+                    return fail(diagnostic, instruction->line, instruction->column, "sget runtime service missing");
+                }
+                stack_size -= 2U;
+                stack[stack_size] = runtime->sget(runtime->context, stack[stack_size], stack[stack_size+1U]);
+                ++stack_size;
+                break;
+            case MIGA80_IR_CALL_SSET:
+            case MIGA80_IR_CALL_PAL:
+            case MIGA80_IR_CALL_PALT:
+            case MIGA80_IR_CALL_SPR: {
+                const enum miga80_ir_opcode op = instruction->opcode;
+                if (runtime == NULL || !(op == MIGA80_IR_CALL_SSET ?
+                        runtime->sset && runtime->sset(runtime->context, stack[0], stack[1], stack[2]) :
+                    op == MIGA80_IR_CALL_PAL ?
+                        runtime->pal && runtime->pal(runtime->context, stack[0], stack[1]) :
+                    op == MIGA80_IR_CALL_PALT ?
+                        runtime->palt && runtime->palt(runtime->context, stack[0], stack[1]) :
+                        runtime->spr && runtime->spr(runtime->context, stack[0], stack[1], stack[2],
+                                                     stack[3], stack[4], stack[5], stack[6]))) {
+                    return fail(diagnostic, instruction->line, instruction->column, "sprite runtime service failed");
+                }
+                stack_size = 0U;
+                break;
+            }
             case MIGA80_IR_CALL_PRINT:
                 if (runtime == NULL || runtime->print == NULL ||
                     !runtime->print(runtime->context, stack[0], stack[1],

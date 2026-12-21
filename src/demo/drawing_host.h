@@ -12,6 +12,12 @@ enum miga80_c2p_backend {
     MIGA80_C2P_MASK32, MIGA80_C2P_KALMS, MIGA80_C2P_REFERENCE,
     MIGA80_C2P_DEFAULT = MIGA80_C2P_KALMS
 };
+struct miga80_object_stats {
+    ULONG frames, count, conversions, first_q16, last_q16;
+};
+int miga80_host_drawing_sprites(struct miga80_host_drawing *drawing, int animated);
+void miga80_host_object_stats(struct miga80_host_drawing *drawing,
+    struct miga80_object_stats *stats);
 struct miga80_c2p_stats {
     uint64_t ticks;
     ULONG calls, frequency, minimum, maximum;
@@ -27,7 +33,7 @@ struct miga80_host_drawing *miga80_host_drawing_create(
     const struct miga80_ast_function *ast);
 int miga80_host_drawing_animate(struct miga80_host_drawing *drawing,
     struct Screen *screen, struct miga80_supervisor_events *events);
-void miga80_host_drawing_finish(struct miga80_host_drawing *drawing);
+void miga80_host_drawing_finish(struct miga80_host_drawing *drawing, int keep_frame);
 ULONG miga80_host_drawing_frames(struct miga80_host_drawing *drawing);
 ULONG miga80_host_drawing_elapsed(struct miga80_host_drawing *drawing);
 /* Owner only, after successful worker completion; discard on stop/fault. */

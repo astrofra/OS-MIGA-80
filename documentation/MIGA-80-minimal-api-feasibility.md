@@ -548,7 +548,7 @@ profiles and largest-block data.
 ## ABI and implementation implications
 
 The private native ABI currently appends one handler pointer per service to a
-112-byte drawing context, with at most three scalar and two address arguments.
+140-byte drawing context, with at most three scalar and two address arguments.
 It is possible to keep appending handlers while preserving the frozen prefix,
 but surfaces and blits are the point where a versioned graphics service table or
 command dispatcher becomes cleaner than one context field per public call.
