@@ -30,6 +30,11 @@ Starting with 0.4.2, a full PLANAR clear skips the pending background copy.
 Existing programs keep their drawings across flips, including frames that
 only update sprites. See [PLANAR persistence](../documentation/MIGA-80-drawing-primitives.md#planar-persistence-across-flips).
 
+In 0.4.3 the solid PLANAR cube uses the same Lua source. The CPU resolves
+the visible colors and the blitter fills each plane once. See the
+[batch rules](../documentation/MIGA-80-drawing-primitives.md#planar-triangle-batches)
+and [timings with the MOD](../documentation/MIGA-80-planar-3d-roadmap.md#timed-cube-with-music).
+
 Click to select and double-click to load. F5 runs the displayed source.
 While a compiled program runs, MIGA-80 hides the pointer and ignores mouse
 clicks. The pointer returns on completion, ESC or a controlled runtime fault.

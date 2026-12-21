@@ -17,10 +17,11 @@ de face est un axe signé du cube, transformé par les mêmes rotations que
 les sommets : aucune racine carrée, normalisation, texture ou interpolation
 de lumière par pixel n'est nécessaire.
 
-La caméra est à `(0,0,-6)` ; pour ce cube centré de demi-côté 1, la condition
-de visibilité est `1 + 6*nz < 0`. Le sample utilise `nz < -0.167`, une
-approximation légèrement conservatrice. Le cube étant convexe, les faces
-retenues ne se recouvrent pas : ni tri par profondeur ni Z-buffer.
+La caméra est à `(0,0,-6)`. Pour ce cube centré de demi-côté 1, la condition
+de visibilité est `1 + 6*nz < 0`. La démo utilise `nz < -0.167`, une
+approximation légèrement conservatrice. Les faces visibles d'un cube convexe
+se rejoignent sur leurs arêtes. L'arrondi des sommets projetés peut toutefois
+créer des recouvrements. Le dernier triangle dessiné fixe la couleur du pixel.
 
 La lumière directionnelle vient du haut, de la gauche et de la caméra.
 `0.2 - 0.7*nz + 0.2*ny - 0.2*nx` combine une lumière ambiante et un produit
@@ -51,20 +52,25 @@ L'ordre des sommets est indifférent.
 Le rasteriseur teste les centres des pixels, avec inclusion des bords haut
 et gauche et exclusion des bords bas et droit. Les triangles adjacents
 partagent exactement leurs bords, sans trous ni double couverture.
-Un DDA rationnel entier calcule les intersections : les divisions sont
-limitées à l'initialisation des arêtes ; la boucle par ligne utilise des
-additions et une retenue. Les bornes horizontales sont semi-ouvertes
-`[gauche,droite)`.
+Le DDA rationnel trie les sommets par hauteur et détermine de quel côté se
+trouve la grande arête. Il écrit directement les bornes `[gauche,droite)`
+sur la hauteur utile. Les divisions se limitent à l'initialisation des arêtes.
 
-Le chemin PLANAR prépare deux bits de frontière par ligne dans un masque
-Chip RAM, aux positions `gauche-1` et `droite-1`. Une passe descendante du
-blitter en remplissage exclusif produit le masque plein. Quatre copies
-masquées écrivent ou effacent les bits couleur dans PF2. Le clear du masque,
-le remplissage et les copies sont limités au rectangle utile, arrondi aux
-mots de 16 pixels. À gauche de l'écran, la frontière négative est omise et
-la retenue sort naturellement de la ligne.
+En PLANAR, le cube envoie `cls(0)` puis deux à six triangles avant `flip()`.
+Pendant que le blitter efface les quatre plans de PF2, le CPU construit la
+liste des changements de couleur de chaque ligne. Les deux triangles d'une
+même face se rejoignent sans laisser de diagonale. Une fois les plans vides,
+le CPU inscrit le XOR des deux couleurs voisines au pixel `x-1` de chaque
+frontière. Le blitter remplit ensuite le rectangle utile de droite à gauche
+en quatre passes, une par bitplan. À gauche de l'écran, la frontière négative
+est omise et la retenue sort naturellement de la ligne.
 
-Ce chemin utilise directement les registres, sous le même protocole
+Le moteur conserve le masque par triangle pour un fond existant, un lot
+mixte ou trop grand, ou si le rectangle commun coûterait autant ou plus
+en transferts DMA. Ce chemin remplit le masque puis le compose sur les quatre
+plans. Les deux chemins partagent les mêmes 8 Kio de mémoire temporaire.
+
+Le moteur utilise directement les registres, sous le même protocole
 `OwnBlitter` / `Forbid` que les lignes existantes, avec les interruptions
 actives. Il n'appelle pas les routines de dessin de `graphics.library`.
 Le comportement de remplissage suit le
@@ -96,10 +102,32 @@ tous les DMA terminent avant de restituer le blitter et libérer le masque.
   deux playfields, y compris remplissage matériel, clipping et effacement.
 - `gmake solid-cube-fs-uae solid-cube-chunky-fs-uae` : dix secondes, double
   buffering, ESC, relance, retour au source et absence de croissance mémoire.
-- `gmake release-fs-uae` : les six démos se chargent via le sélecteur réel.
+- `gmake release-fs-uae` vérifie le sélecteur des huit démos de l'ADF.
+
+Le test hôte compare les quatre plans reconstruits par XOR aux triangles
+dessinés dans l'ordre sur 250 poses, soit 16 384 000 pixels. Les poses 29
+et 173 sont également rejouées sous FS-UAE. Un XOR direct des contours
+produirait respectivement 39 et 4 pixels erronés.
 
 Les résultats FS-UAE décrivent un A1200 PAL, 2 Mio Chip et sans Fast RAM.
 Les mesures sur Amiga physique restent à confirmer.
+
+### Mesure PLANAR avec le MOD
+
+Le même programme Lua passe de **9,06 à 12,07 images/s** entre les ADF
+0.4.2 et 0.4.3, soit un gain de 33,2 % sur ces deux essais. Le dernier
+passage affiche 121 images en 10,021 s, avec les quatre canaux Paula actifs
+et aucune copie de PF2.
+
+La trace fixe de 250 poses donne 146,42 Kio de transferts du blitter par
+image avec les masques et 43,38 Kio avec le XOR, hors effacement et écritures
+du CPU. La démo chronométrée choisit ses poses en fonction du temps écoulé.
+Sur ces 121 poses, les mêmes calculs donnent 142,40 et 42,15 Kio par image.
+
+Le rendu prend en moyenne 46,23 ms, dont 27,54 ms pour préparer les lignes
+en parallèle de l'effacement, 7,30 ms pour écrire les transitions et
+11,39 ms pour remplir les quatre plans. La géométrie Lua et la présentation
+s'ajoutent à ce temps. Voir le [détail des mesures](MIGA-80-planar-3d-roadmap.md#timed-cube-with-music).
 
 ### Mesure FS-UAE avant ajout de la musique
 

@@ -29,9 +29,12 @@ queues 64 calls to `spr()` and keeps the background on PLANAR.
 The [Orbys measurements](documentation/MIGA-80-orbys.md) compare PLANAR
 and PIXEL lines, generated 68020 code and masked four-plane blits.
 
-The [solid cube demos](documentation/MIGA-80-solid-cube.md) add flat face lighting,
-direct blitter area fill and a chunky ASM span filler. Both now play the supplied
-ProTracker module through Paula and CIA interrupts; see the [Lua music API](documentation/MIGA-80-mod-playback.md).
+The [solid cube demos](documentation/MIGA-80-solid-cube.md) use flat face lighting
+and play the supplied ProTracker module through Paula and CIA interrupts.
+On PLANAR, the CPU resolves visible color transitions and the blitter fills
+each PF2 plane once. This cuts the modeled face traffic from 146.42 to
+43.38 KiB per pose across the 250-frame test. PIXEL uses a 68020 assembly
+span filler. See the [Lua music API](documentation/MIGA-80-mod-playback.md).
 
 The [planar 3D roadmap](documentation/MIGA-80-planar-3d-roadmap.md) measures
 the current cube's memory traffic and proposes an indexed mesh API, flat

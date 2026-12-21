@@ -1,6 +1,6 @@
 # Planar 3D on a stock Amiga 1200
 
-**Engineering roadmap · 2026-12-21 · based on MIGA-80 0.4.1 (`f09ce25`)**
+**Engineering roadmap · 2026-12-21 · baseline 0.4.1 (`f09ce25`) · updated for 0.4.3**
 
 Build one indexed, flat-lit cube that reaches **25 distinct frames per second**
 with the MOD playing on a PAL 68EC020, 2 MiB of Chip RAM and no Fast RAM.
@@ -8,11 +8,10 @@ Keep the Lua call small. Let the native renderer see a complete mesh, the
 target buffer and the next display deadline together. Start with the existing
 four-plane `PLANAR` layer. Keep `PIXEL` and `OBJECTS` available for overlays.
 
-**0.4.2 implements step 1.** The drawing owner now waits until a partial
-write or publication needs the old PF2 image. A full clear supersedes the
-pending copy. See [PLANAR persistence](MIGA-80-drawing-primitives.md#planar-persistence-across-flips).
-The next experiment compares clear policies while the CPU transforms the mesh.
-The 3D API below is a proposal.
+**0.4.3 implements the direct fill experiment from step 4** on top of
+[deferred PF2 preservation](MIGA-80-drawing-primitives.md#planar-persistence-across-flips)
+from 0.4.2. The existing Lua cube now uses four descending fills per frame.
+The [indexed mesh API](#proposed-lua-contract) remains a proposal.
 
 ## Step 1 results
 
@@ -91,20 +90,21 @@ words × rows, including the seed immediately left of a span where possible.
 
 | Candidate | Rectangle words across 250 poses | 16-bit transfers per word | Mean blitter payload per pose |
 | --- | ---: | ---: | ---: |
-| Current triangle masks | 1,249,425 | 15 | 146.42 KiB |
+| Ordered triangle masks (0.4.1 and 0.4.2) | 1,249,425 | 15 | 146.42 KiB |
 | One mask covering each pair of face triangles | 856,676 | 15 | 100.39 KiB |
-| One bounding rectangle for four direct plane fills | 694,056 | 8 | 43.38 KiB |
+| One bounding rectangle for four direct plane fills (0.4.3) | 694,056 | 8 | 43.38 KiB |
 
-The current path spends one transfer on mask clear (D), two on fill (A→D)
+The mask path spends one transfer on mask clear (D), two on fill (A→D)
 and twelve on four composites (A, C, D). Grouping pairs would reduce this
 payload by 31.4% if their coverage can be represented exactly. The last row
 counts four A→D fills. All rows exclude the PF2 clear, CPU seed writes and
-the work needed to find visible spans. Only the first row describes the
-shipping rasterizer.
+the work needed to find visible spans. The two implemented paths differ
+by **70.4% of face DMA payload** on this trace. Including the same 32 KiB PF2
+clear in both totals gives 178.42 and 75.38 KiB per pose.
 
 The [Commodore blitter timing model](https://www.theflatnet.de/pub/cbm/amiga/AmigaDevDocs/hard_6.html)
 gives an optimistic floor. At 7.09 MHz a D-only full PF2 clear takes at least
-`16,384 × 4 / 7.09 MHz ≈ 9.24 ms`. The current triangle passes cost at least
+`16,384 × 4 / 7.09 MHz ≈ 9.24 ms`. The mask passes cost at least
 `4,997.7 × (4 + 4 + 4 × 6) / 7.09 MHz ≈ 22.56 ms` on average. Together that is
 **31.8 ms of a 40 ms frame** before setup, extra fill cycles, contention and
 the copy. Some CPU work can overlap this interval. A 20 ms target already
@@ -147,7 +147,7 @@ The split clear occupies both processors. A longer blitter-only clear could
 still finish a frame earlier if the CPU transforms the mesh during that time.
 Measure that overlap on hardware before selecting a default.
 
-### The first raster experiment
+### Direct PLANAR fill in 0.4.3
 
 For each scanline, intersect the projected faces at pixel centers. Preserve
 the existing half-open span convention. Resolve overlap in submission order
@@ -163,10 +163,68 @@ The blitter can perform that operation independently on each bitplane.
 
 Blindly XORing every triangle edge fails on **39 pixels in frame 29 and
 4 in frame 173**. The projected triangles overlap after rounding. Resolving
-the spans first matches all 16,384,000 reference pixels on the host. This
-proves the color transition rule for the trace. Native seed generation,
-hardware readback and total cost remain open. Keep ordered masked draws for
-persistent artwork, unsupported overlap and cases where resolving costs more.
+the spans first matches all 16,384,000 reference pixels on the host.
+`gmake solid-cube-test` runs the [production C code](../src/graphics/planar_fill.c)
+and simulates the final four fills. It compares all four planes with the ordered
+renderer and checks the rectangle totals. `GRAPHICSTEST` runs those two poses
+through the native compiler and AGA blitter. A separate mixed fixture also
+checks clipping at both screen edges, color-zero overdraw and PF1 preservation.
+
+The [owner](../src/demo/drawing_host.c) recognizes a zero clear followed
+by two to six triangles in one PLANAR queue. It starts successive plane clears
+while the CPU prepares spans in the old 8 KiB mask. Each scanline stores
+up to twelve ordered changes of ink. Painting a span preserves the outside
+colors, removes any interior boundaries and adds at most two new boundaries.
+This also removes the shared diagonal between same-color triangles.
+The CPU waits for the last clear before writing seeds. The blitter then reads
+and writes the same word-aligned rectangle in each plane. The owner drains
+the last write before publication. [Mask fallback rules](MIGA-80-drawing-primitives.md#planar-triangle-batches)
+preserve mixed and persistent artwork and avoid expensive unions on sparse scenes.
+
+### Timed cube with music
+
+The original [Lua program](../assets/demo/cube-solid.lua) ran under FS-UAE
+3.2.35 at accuracy 1, PAL A1200, Kickstart 3.0, 2 MiB Chip RAM, no Fast RAM.
+Each row uses the final replay of the SOLIDTEST harness. The control
+reruns the packaged 0.4.2 ADF. The middle three rows are development builds.
+Two separate boots of the 0.4.3 ADF with `gmake solid-cube-fs-uae` produced
+identical final reports.
+
+| Renderer | Frames | Elapsed (s) | Frames/s |
+| --- | ---: | ---: | ---: |
+| 0.4.2, individual masks | 91 | 10.041 | 9.06 |
+| Sort span endpoints and resolve the last writer | 100 | 10.081 | 9.92 |
+| Write left and right edges directly over the visible height | 111 | 10.061 | 11.03 |
+| Merge visible runs during submission | 114 | 10.041 | 11.35 |
+| 0.4.3, shortcut empty rows and same-ink extensions | 121 | 10.021 | 12.07 |
+
+This run gained **33.2% in frame rate**. After 504 ticks, `music_position()`
+returned 84 (order 1, row 20) and all four Paula channels had been active.
+All 121 frames used the direct fill path, with zero masked draws, PF2
+copies or C2P conversions. The clock
+starts on the first confirmed presentation. Lua samples the animation by
+elapsed time, so this run visits different poses from the fixed 25 Hz trace.
+
+The target report in `build/reports/SOLIDTEST-fs-uae.txt` counts 326,430
+union rectangle words and 588,115 individual rectangle words for the same
+121 poses. Multiplying by 16 and 30 bytes respectively gives **42.15 vs
+142.40 KiB per frame**. These figures model blitter transfers from the actual
+rectangles. The 32 KiB PF2 clear, CPU seed writes and display fetches are
+separate. Only the direct fills ran on these poses.
+
+| Timed work on the hidden bitmap | E-clock ticks at 709,379 Hz | Mean ms/frame |
+| --- | ---: | ---: |
+| Four clears, CPU span preparation and wait for the last clear | 2,363,760 | 27.54 |
+| Write color transitions to PF2 | 626,795 | 7.30 |
+| Set up and complete all four fills | 977,907 | 11.39 |
+| Total | 3,968,462 | 46.23 |
+
+The intervals include contention, interrupts and clock-reading overhead.
+The first interval overlaps CPU and DMA work. Lua geometry, queue submission,
+blitter acquisition and presentation fall outside this breakdown. The raster
+work alone still exceeds the 40 ms target. Profile the span loop and clear
+schedule together before moving transforms into the native mesh renderer.
+Physical A1200 timing remains open.
 
 ## Proposed Lua contract
 
@@ -306,7 +364,7 @@ to the short transition windows in the existing takeover plan.
 | 1. Remove wasted traffic (0.4.2) | Defer PF2 preservation until a partial write or publication needs old pixels. Track the hidden bitmap as synchronized, modified or stale. | The cube performs zero preservation copies. Static PF2 survives PF1-only flips, partial writes, empty frames and the return to source. |
 | 2. Compare clear policies | Benchmark full clears, previous bounds per hidden buffer, and plane splits. Track the old object from the last use of that buffer, usually two flips ago. | No trails when an object moves, shrinks, vanishes or crosses a word boundary. Unknown contents or a background change trigger a full clear. |
 | 3. Prove geometry in native code | Load one indexed cube and render WIRE and FLAT via the existing rasterizer. Replay the same 250 input times with music independently clocked. | Eight vertex transforms at most per instance before clipping. Check near-plane crossings, shared edges, both windings, degeneracy and light thresholds. Account for every intentional difference from the Lua fixture. |
-| 4. Compare raster paths | Replay identical projected primitives through triangle masks, grouped face masks, CPU spans and resolved plane fills. Then enable overlap one dependency at a time. | Compare every PF2 pixel and untouched PF1 data. Keep frames 29 and 173 as regressions. Record setup, seeds, clears, waits and presentation in every result. |
+| 4. Compare raster paths (in progress) | 0.4.3 implements resolved plane fills and overlaps clears with span preparation. Compare grouped face masks and CPU spans next. | Compare every PF2 pixel and untouched PF1 data. Keep frames 29 and 173 as regressions. Record setup, seeds, clears, waits and presentation in every result. |
 | 5. Expose Lua calls | Add typed intrinsics, resource validation, ABI bridges and an indexed version of the demo. Retain the original sample as the control. | Host, generated 68020 and FS-UAE agree. Test invalid handles, resource exhaustion, ESC during DMA, replays and controlled faults. |
 | 6. Select a schedule | Run the wire cube, lit cube, the same mesh at several projected sizes, and a mixed PF1 HUD with the MOD. Test sparse and overlapping geometry separately. | Publish distributions and the supported workload on a physical stock PAL A1200. Keep Fast RAM results separate. |
 

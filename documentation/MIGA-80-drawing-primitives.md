@@ -113,6 +113,24 @@ batch. A nonempty PIXEL image is restored by C2P when stale or covered by
 old objects. A PIXEL clear to zero invalidates both buffers and lets the
 blitter clear them on their next use. Unchanged PLANAR artwork persists.
 
+## PLANAR triangle batches
+
+A queue containing `cls(0)` followed by two to six `tri()` calls can draw PF2
+in four descending blitter fills. The CPU resolves each scanline in submission
+order while the blitter clears the four planes. A later triangle replaces
+earlier ink, including with color zero. Adjacent spans of equal color merge.
+The [native code](../src/graphics/planar_fill.c) stores up to twelve transitions
+per line in the existing 8 KiB triangle mask. After the last clear, it writes
+the XOR of the two neighboring colors one pixel left of each transition.
+The right boundary can be 256. At x = 0 the carry runs off the left edge.
+
+The owner compares the union rectangle at eight 16-bit transfers per word
+with the sum of the individual mask rectangles at fifteen transfers per
+word. A tie, a larger union cost or fewer than two covered triangles sends
+the draws through the ordered mask path after the clear. Nonzero backgrounds,
+partial writes, mixed queues and larger batches keep the existing mask path.
+There is no change to the Lua calls or their order.
+
 ## PLANAR persistence across flips
 
 The two animation bitmaps start with identical, cleared PF2 planes. After
@@ -243,17 +261,21 @@ O1 encodings are also byte-identical; O0's textual emitter omits fallthrough
 jumps that the direct baseline retains, so their comparison is semantic.
 
 The AGA `GRAPHICSTEST` first runs [the sprite fixture](../tests/runtime/sprites.lua)
-through F5. The first six frames exercise two nonzero PLANAR clears, then
-one pixel, triangle, line and text draw on successive stale buffers.
+through F5. A nonzero PLANAR clear precedes a zero clear with four clipped,
+overlapping triangles, including a color-zero cutout. The test requires one
+4,096-word XOR rectangle. A pixel, a masked triangle, a line and a glyph
+then modify successive stale buffers.
 The next six frames exercise mixed PIXEL content, an empty frame, reused
 back buffers, clipping, palette changes, overlap and mirroring. The owner
 must observe five PF2 copies and one superseded copy. The
 final screen covers the full coordinate range so stale objects anywhere in
-PF1 would change the reference checksum. It then runs the line and triangle
-fixture three times through F5, compares
+PF1 would change the reference checksum. The next two runs replay cube
+[pose 29](../tests/runtime/cube-29.lua) and [pose 173](../tests/runtime/cube-173.lua)
+with one XOR batch each and compare the readback with the host renderer.
+The final three runs repeat the line and triangle fixture through F5, compare
 PIXEL checksum `18d74cc6` and PLANAR checksum `022d41fe` with the host oracle,
-checks 19 accepted hardware lines per run, and reads all 65,536 pixels from the
-eight-plane destination each time. It checks source return, Ctrl-Q, signal
+check 19 accepted hardware lines per run, and read all 65,536 pixels from the
+eight-plane destination each time. The test checks source return, Ctrl-Q, signal
 release, warmed free memory, and hosted cleanup. On source, result, and source
 return, it also inspects the installed non-interlaced Copper list, bounded by
 its own allocation while task switching is suspended: eight-plane dual mode,
