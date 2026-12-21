@@ -29,7 +29,7 @@ def prepare(name, encoder, root):
         source = Path("assets/demo/cornell.lua")
         if name == "cornell-sync":
             text = source.read_text()
-            assert text.count("flip3()") == 1
+            assert text.count("flip3()") == 2
             source = root / (name + ".lua")
             source.write_text(text.replace("flip3()", "flip()"))
     elif name == "orbys":
@@ -78,8 +78,14 @@ def measure(scene, fast, disk, expected, root):
     if mode.startswith("CORNELL"):
         if int(v["mesh_mem"]) != (4 if fast else 2):
             raise RuntimeError(f"Unexpected geometry memory in {raw}")
+        room = int(v["mesh_before_palette"])
+        lamp = int(v["mesh_batches"]) - room
+        split = int(v["mesh_palette_q16"])
         data.update(early=int(v["mesh_early"]), ahead=int(v["mesh_ahead"]),
-                    batches=int(v["mesh_batches"]), code=v["encoded_checksum"])
+                    batches=int(v["mesh_batches"]), code=v["encoded_checksum"],
+                    room_frames=room, lamp_frames=lamp,
+                    room_fps=room * 65536 / split,
+                    lamp_fps=lamp * 65536 / (int(v["elapsed_q16"]) - split))
     if mode == "ORBYS":
         # Exec TypeOfMem returns MEMF_CHIP=2 or MEMF_FAST=4 after masking.
         for key in ("code_mem", "stack_mem", "sheet_mem", "cache_mem", "bitmap_mem"):
@@ -125,6 +131,9 @@ def main():
             print(f"{scene:20} {'pass':>10} {'pass':>12}")
             continue
         print(f"{scene:20} {pair[0]['fps']:10.2f} {pair[1]['fps']:12.2f}")
+        if "room_fps" in pair[0]:
+            print(f"  {'Cornell Box':18} {pair[0]['room_fps']:10.2f} {pair[1]['room_fps']:12.2f}")
+            print(f"  {'After Hours':18} {pair[0]['lamp_fps']:10.2f} {pair[1]['lamp_fps']:12.2f}")
         if "object_fps" in pair[0]:
             print(f"  {'64 balls':18} {pair[0]['object_fps']:10.2f} {pair[1]['object_fps']:12.2f}")
     output = root / "comparison.json"

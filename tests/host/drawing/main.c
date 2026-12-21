@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "graphics/drawing.h"
+#include "graphics/mesh3.h"
 #include "graphics/sprites.h"
 #include "font4x8_data.h"
 #include "compiler/backend_m68k/backend.h"
@@ -36,12 +37,34 @@ static void trace_value(uint32_t value)
     trace = ((trace << 5) | (trace >> 27)) ^ value;
 }
 
+static struct miga80_mesh3 scene;
+static void oracle_wire_edge(void *context, const struct miga80_draw_line *line)
+{
+    ++line_count;
+    miga80_draw_cpu_line(context, line);
+}
+
 static int oracle_scene3(void *context, enum miga80_ir_opcode op, const uint32_t *args)
 {
     unsigned int i, count = op == MIGA80_IR_CALL_FLIP3 ? 0U : op == MIGA80_IR_CALL_DRAW3 ? 2U : 3U;
-    (void)context;
     trace_value(140U + 4U * (op - MIGA80_IR_CALL_VIEW3));
     for (i = 0; i < count; ++i) { trace_value(args[i]); }
+    switch (op) {
+    case MIGA80_IR_CALL_VIEW3: miga80_mesh3_view(&scene, args[0], args[1], args[2]); break;
+    case MIGA80_IR_CALL_POS3: miga80_mesh3_pos(&scene, args[0], args[1], args[2]); break;
+    case MIGA80_IR_CALL_ROT3: miga80_mesh3_rot(&scene, args[0], args[1], args[2]); break;
+    case MIGA80_IR_CALL_LIGHT3: miga80_mesh3_light(&scene, args[0], args[1], args[2]); break;
+    case MIGA80_IR_CALL_DRAW3:
+        /* Use independent ordered rasterization for the target readback. */
+        surface.owner = context;
+        surface.planar_line = oracle_wire_edge;
+        assert(!miga80_mesh3_draw(&scene, context, args[0], args[1], MIGA80_MESH_ORDERED));
+        surface.planar_line = NULL;
+        surface.owner = NULL;
+        break;
+    case MIGA80_IR_CALL_FLIP3: miga80_draw_flip(context); break;
+    default: return 0;
+    }
     return 1;
 }
 
@@ -400,6 +423,7 @@ int main(int argc, char **argv)
     rejection_tests();
     response_and_text_tests();
     miga80_sprites_init(&sheet);
+    miga80_mesh3_init(&scene);
     surface.sprites = &sheet;
     input = fopen(argv[1], "rb");
     assert(input != NULL);

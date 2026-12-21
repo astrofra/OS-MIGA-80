@@ -131,6 +131,22 @@ the draws through the ordered mask path after the clear. Nonzero backgrounds,
 partial writes, mixed queues and larger batches keep the existing mask path.
 There is no change to the Lua calls or their order.
 
+## PLANAR meshes
+
+Select `layer(PLANAR)`, set the view and pose, then call `draw3(id, FLAT)`
+or `draw3(id, WIRE)`. See the [complete call table](MIGA-80-planar-3d-roadmap.md#lua-contract)
+and [cornell.lua](../assets/demo/cornell.lua). A zero clear followed by
+consecutive flat meshes allows one resolved batch. Each additional mesh
+reserves room before touching previous colors. If capacity runs out, the
+previous batch goes first and ordinary ordered triangles carry the rest.
+A line, pixel, nonzero clear or partial redraw preserves the same ordering.
+
+`flip3()` permits the supervised worker to start the next frame once the
+display request is accepted. It can write its private geometry and rows.
+The owner waits for both safe and displayed replies before reusing a
+bitmap. The first presentation starts the clock synchronously. A normal
+`flip()` or direct execution keeps the original blocking behavior.
+
 ## PLANAR persistence across flips
 
 The two animation bitmaps start with identical, cleared PF2 planes. After
@@ -155,8 +171,10 @@ retains the last displayed image separately from these counters.
 
 ## Hosted AGA palette
 
-Both playfields use the Workbench Sunset palette: PF1 selects registers 0–15,
-PF2 selects 16–31. The hosted screen adds a four-instruction user Copper list
+Both playfields start with the Workbench Sunset palette. PF1 selects
+registers 0–15 and PF2 selects 16–31. `color_response(RESPONSE_CORNELL)`
+and `color_response(RESPONSE_STUDIO)` replace both banks with the room
+and lamp palettes respectively. The host restores the editor colors on exit. The hosted screen adds a four-instruction user Copper list
 at viewport line zero: WAIT, BPLCON3=`1040`, BPLCON4=`0011`, END. This sets
 PF2OF=4 (offset 16) and BPLAM=0 (no palette XOR), after the system's palette
 loads. Intuition merges the list and releases it on CloseScreen, following the
@@ -228,7 +246,7 @@ stops or returns to source. No physical latency/performance figure is claimed.
 IR retains one line call; value IR lowers it to two ordered effects:
 `line_start(x0,y0,color)` and `line_end(x1,y1)`. Both obey the existing maximum
 three-register native call ABI. Values needed after either call survive
-`D0-D2/A0-A1` clobbers. The optional drawing context is 140 bytes, retaining all
+`D0-D2/A0-A1` clobbers. The optional drawing context is 164 bytes, retaining all
 36 guarded-profile bytes at their existing offsets. See the
 [native ABI](MIGA-Lua-native-ABI-v0.md) for the added service entries.
 

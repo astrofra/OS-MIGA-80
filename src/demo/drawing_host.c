@@ -121,6 +121,10 @@ static void publish_color_response(struct miga80_host_drawing *drawing,
     if (drawing->screen == NULL || response >= MIGA80_RESPONSE_COUNT) {
         return;
     }
+    if (drawing->animation && drawing->video.mesh_batches && !drawing->video.mesh_before_palette) {
+        drawing->video.mesh_before_palette = drawing->video.mesh_batches;
+        drawing->video.mesh_palette_q16 = miga80_animation_time(drawing->animation);
+    }
     drawing->palette[0] = 32UL << 16;
     for (index = 0U; index < 32U; ++index) {
         const uint32_t rgb = miga80_color_response_rgb24[response][index & 15U];
@@ -351,7 +355,7 @@ static void draw_mesh(struct miga80_host_drawing *drawing)
     wait_blitter();
     miga80_mesh3_seed(s, drawing->surface.planes);
     fill_bounds(drawing->surface.planes, s->first_word, s->end_word, s->top, s->bottom);
-    drawing->triangles += s->triangle_count;
+    drawing->triangles += s->batch_triangles;
     ++drawing->video.mesh_batches;
 }
 
@@ -897,13 +901,16 @@ void miga80_draw_light3(struct miga80_draw_surface *surface, int32_t x, int32_t 
 void miga80_draw_draw3(struct miga80_draw_surface *surface, uint32_t id, uint32_t mode)
 {
     struct miga80_host_drawing *d = surface->owner;
-    int zero_clear;
-    /* A second instance must consume the first one's rows before reuse. */
-    if (d->count && d->commands[0].kind == DRAW_MESH) { submit_owner_request(d, 1U); }
-    zero_clear = d->count == 1U && d->commands[0].kind == DRAW_CLEAR &&
-                 d->commands[0].line.color == 0U;
-    if (d->awaiting_display) { ++d->video.mesh_ahead; }
-    if (miga80_mesh3_draw(d->scene, surface, id, mode, zero_clear)) {
+    enum miga80_mesh3_batch batch = MIGA80_MESH_ORDERED;
+    if (d->count == 1U) {
+        if (d->commands[0].kind == DRAW_CLEAR && d->commands[0].line.color == 0U) {
+            batch = MIGA80_MESH_BEGIN;
+            if (d->awaiting_display) { ++d->video.mesh_ahead; }
+        } else if (d->commands[0].kind == DRAW_MESH) {
+            batch = MIGA80_MESH_APPEND;
+        }
+    }
+    if (miga80_mesh3_draw(d->scene, surface, id, mode, batch)) {
         d->commands[0].kind = DRAW_MESH;
     }
     ++d->video.mesh_draws;

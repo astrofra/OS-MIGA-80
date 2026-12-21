@@ -36,6 +36,37 @@ static void edge(int16_t *side, struct point a, struct point b)
     }
 }
 
+/* The mesh kernel has already checked the winding of both triangles and
+ * restricted their components to [-16384,16383]. Check the two remaining
+ * corners after rounding. Walk only the exterior edges of a convex quad. */
+int miga80_draw_quad_spans(struct miga80_draw_spans *spans,
+    const struct miga80_draw_triangle *t, const struct miga80_draw_triangle *next)
+{
+    struct point p[4] = {{t->x0,t->y0}, {t->x1,t->y1}, {t->x2,t->y2}, {next->x2,next->y2}};
+    int32_t left = 256, right = 0, top = 256, bottom = 0;
+    unsigned int i;
+    for (i = 0; i < 4U; ++i) {
+        struct point a = p[i], b = p[(i+1U)&3U];
+        if (i & 1U) {
+            struct point c = p[(i+2U)&3U];
+            if ((b.x-a.x)*(c.y-a.y) < (b.y-a.y)*(c.x-a.x)) { return -1; }
+        }
+        if (a.x < left) { left = a.x; }
+        if (a.x > right) { right = a.x; }
+        if (a.y < top) { top = a.y; }
+        if (a.y > bottom) { bottom = a.y; }
+        if (a.y < b.y) { edge(spans->right, a, b); }
+        else if (a.y > b.y) { edge(spans->left, b, a); }
+    }
+    if (left >= right || top >= bottom || right <= 0 || left >= 256 ||
+        bottom <= 0 || top >= 256) { return 0; }
+    spans->min_x = (uint16_t)(left < 0 ? 0 : left);
+    spans->max_x = (uint16_t)(right > 256 ? 256 : right);
+    spans->top = (uint16_t)(top < 0 ? 0 : top);
+    spans->bottom = (uint16_t)(bottom > 256 ? 256 : bottom);
+    return 1;
+}
+
 int miga80_draw_triangle_spans(struct miga80_draw_spans *spans,
     const struct miga80_draw_triangle *t)
 {

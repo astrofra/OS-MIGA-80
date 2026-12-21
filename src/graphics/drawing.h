@@ -55,6 +55,9 @@ struct miga80_draw_surface {
     struct miga80_sprites *sprites;
 };
 
+/* Adjacent triangles (a,b,c) + (a,c,d). Returns -1 for a non-convex quad. */
+int miga80_draw_quad_spans(struct miga80_draw_spans *spans,
+    const struct miga80_draw_triangle *t, const struct miga80_draw_triangle *next);
 int miga80_draw_triangle_spans(struct miga80_draw_spans *spans,
     const struct miga80_draw_triangle *triangle);
 void miga80_draw_triangle(struct miga80_draw_surface *surface,

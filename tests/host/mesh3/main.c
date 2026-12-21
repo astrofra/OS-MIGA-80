@@ -14,6 +14,7 @@ static struct miga80_ir_function ir;
 static uint8_t pixels[65536], planes[4][8192], expected[4][8192];
 static unsigned int frame, response, lines, pending;
 static const char *output;
+static unsigned int fps = 4U;
 
 /* Model the four descending exclusive fills and compare the result with a
  * separate rendering of the same Lua draw calls through ordered CPU triangles. */
@@ -115,7 +116,7 @@ static int play(void *data, uint32_t id)
 }
 
 static int stop(void *data) { (void)data; return 1; }
-static uint32_t clock_time(void *data) { (void)data; return frame * 16384U; }
+static uint32_t clock_time(void *data) { (void)data; return frame * 65536U / fps; }
 
 static int service(void *data, enum miga80_ir_opcode op, const uint32_t *a)
 {
@@ -127,14 +128,15 @@ static int service(void *data, enum miga80_ir_opcode op, const uint32_t *a)
     case MIGA80_IR_CALL_LIGHT3: miga80_mesh3_light(&scene, a[0], a[1], a[2]); break;
     case MIGA80_IR_CALL_DRAW3:
         control = scene;
-        assert(!miga80_mesh3_draw(&control, &reference, a[0], a[1], 0));
-        assert(miga80_mesh3_draw(&scene, data, a[0], a[1], 1));
+        assert(!miga80_mesh3_draw(&control, &reference, a[0], a[1], MIGA80_MESH_ORDERED));
+        assert(miga80_mesh3_draw(&scene, data, a[0], a[1],
+                                  pending ? MIGA80_MESH_APPEND : MIGA80_MESH_BEGIN));
         pending = 1;
         break;
     case MIGA80_IR_CALL_FLIP3:
         assert(pending);
         fill();
-        if (output && !(frame % 5U)) { preview(); }
+        if (output && (fps == 10U || !(frame % 5U))) { preview(); }
         pending = 0;
         ++frame;
         break;
@@ -156,20 +158,40 @@ static void cube_tests(void)
     unsigned int i;
     miga80_mesh3_init(&scene);
     screen.planar_line = count_line;
-    assert(!miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_WIRE, 0));
+    assert(!miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_WIRE, MIGA80_MESH_ORDERED));
     assert(lines == 12 && scene.vertex_count == 8);
     screen.planar_line = NULL;
     miga80_mesh3_light(&scene, 0, 0, -65536);
-    assert(miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, 1));
+    assert(miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, MIGA80_MESH_BEGIN));
     assert(scene.triangle_count == 2 && scene.triangles[0].color == 9);
     miga80_mesh3_light(&scene, 0, 0, 65536);
-    assert(miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, 1));
+    assert(miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, MIGA80_MESH_BEGIN));
     assert(scene.triangles[0].color == 2);
-    assert(!miga80_mesh3_draw(&scene, &screen, 255, 0, 1));
+    assert(!miga80_mesh3_draw(&scene, &screen, 255, MIGA80_MESH_FLAT, MIGA80_MESH_BEGIN));
+    assert(!miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, 255, MIGA80_MESH_BEGIN));
+    miga80_draw_select(&screen, MIGA80_LAYER_PIXEL);
+    assert(!miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, MIGA80_MESH_BEGIN));
+    miga80_draw_select(&screen, MIGA80_LAYER_PLANAR);
     miga80_mesh3_view(&scene, 0, 0, 0);
     assert(scene.near_z == 1024);
     miga80_mesh3_pos(&scene, 0, 0, -3*65536);
-    assert(!miga80_mesh3_draw(&scene, &screen, 1, 0, 1) && scene.triangle_count == 0);
+    assert(!miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, MIGA80_MESH_BEGIN) && scene.triangle_count == 0);
+    /* Offscreen quads must never encode a zero-width hardware fill. */
+    miga80_mesh3_pos(&scene, -8*65536, 0, 5*65536);
+    assert(!miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, MIGA80_MESH_BEGIN));
+    /* Force the append reservation to fail. The worker must leave the
+     * previous mesh intact while emitting the new one as ordered triangles. */
+    miga80_mesh3_pos(&scene, 0, 0, 6*65536);
+    miga80_draw_clear(&screen, 0);
+    miga80_draw_clear(&reference, 0);
+    assert(miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, MIGA80_MESH_BEGIN));
+    assert(!miga80_mesh3_draw(&scene, &reference, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, MIGA80_MESH_ORDERED));
+    scene.max_events = 40U;
+    miga80_mesh3_pos(&scene, 65536, 0, 6*65536);
+    assert(!miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, MIGA80_MESH_APPEND));
+    assert(miga80_draw_planar_pixel(&screen, 250, 128) == 2);
+    miga80_draw_clear(&screen, 0);
+    fill();
     miga80_mesh3_pos(&scene, 0, 0, 3*65536);
     for (i = 0; i < 80; ++i) {
         int ok;
@@ -177,8 +199,8 @@ static void cube_tests(void)
         miga80_draw_clear(&reference, 0);
         miga80_mesh3_rot(&scene, i*3157, i*937, i*5001);
         miga80_mesh3_view(&scene, 180*65536, 65536 + 1300*i, 3*65536);
-        ok = miga80_mesh3_draw(&scene, &screen, 1, 0, 1);
-        assert(!miga80_mesh3_draw(&scene, &reference, 1, 0, 0));
+        ok = miga80_mesh3_draw(&scene, &screen, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, MIGA80_MESH_BEGIN);
+        assert(!miga80_mesh3_draw(&scene, &reference, MIGA80_MESH_CUBE, MIGA80_MESH_FLAT, MIGA80_MESH_ORDERED));
         if (ok) { fill(); }
         else { assert(!memcmp(planes, expected, sizeof(planes))); }
     }
@@ -190,15 +212,16 @@ int main(int argc, char **argv)
     struct miga80_ir_runtime runtime = {
         .context = &screen, .cls = cls, .layer = layer, .line = line,
         .color_response = select_palette, .print = print, .time = clock_time,
-        .music_play = play, .music_stop = stop, .scene3 = service
+        .music_play = play, .music_stop = stop, .flip = stop, .scene3 = service
     };
     char source[16385];
     size_t size;
     unsigned int i;
     uint32_t result;
     FILE *file;
-    assert(argc == 2 || argc == 3);
-    output = argc == 3 ? argv[2] : NULL;
+    assert(argc >= 2 && argc <= 4);
+    output = argc >= 3 ? argv[2] : NULL;
+    if (argc == 4) { assert(!strcmp(argv[3], "--preview")); fps = 10U; }
     for (i = 0; i < 4U; ++i) {
         screen.planes[i] = planes[i];
         reference.planes[i] = expected[i];
@@ -215,7 +238,7 @@ int main(int argc, char **argv)
     assert(miga80_parse_function(source, size, &ast, &diagnostic));
     assert(miga80_lower_function(&ast, &ir, &diagnostic));
     assert(miga80_evaluate_ir_with_runtime(&ir, NULL, 0, &result, &runtime, &diagnostic));
-    assert(frame >= 80 && !pending);
+    assert(frame == 40U * fps && !pending);
     printf("PASS  %u Lua frames, ordered/XOR equality, clipping, lighting and 12 wire edges\n", frame);
     return 0;
 }

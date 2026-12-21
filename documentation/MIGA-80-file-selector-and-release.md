@@ -3,7 +3,7 @@
 The reference disk is `release/miga80-<version>.adf`, a bootable 880 KiB OFS preview.
 `gmake release` packages all `assets/demo/*.lua` into `SYS:demos`. The current
 selection includes Mandelbrot, a two-layer example, four cube variants,
-the color response study and Orbys. `release/` is intentionally tracked,
+the color response study, Cornell Box and Orbys. `release/` is intentionally tracked,
 and `clean` does not remove it.
 The previous source-view/cube disks in `build/distribution/` remain test and
 autoboot variants. Adding a new demo asset includes it on the next release
@@ -64,7 +64,7 @@ Normal execution writes diagnostics to RAM only.
 RAM. Temporary fixtures exercise filtering, nested/empty folders, multiple
 pages, missing files, oversized sources and malformed source text. The target
 regression uses the same input dispatcher as real IDCMP, including real DOS
-scanning and Intuition double-click timing. It checks all eight demo loads,
+scanning and Intuition double-click timing. It checks all nine demo loads,
 single-click isolation, different-row click isolation, Ctrl+O and mouse reopening,
 F5 execution of the loaded layers demo, ESC return, cancellation, CTRL-Q,
 readback, repeated scans without memory growth, and hosted cleanup.

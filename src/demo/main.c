@@ -555,6 +555,8 @@ static int write_run_report(const char *path, const struct Miga80SourceViewMetri
                 write_text(output, "\nmesh_batches=") && write_decimal(output, last_video.mesh_batches) &&
                 write_text(output, "\nmesh_early=") && write_decimal(output, last_video.mesh_early) &&
                 write_text(output, "\nmesh_ahead=") && write_decimal(output, last_video.mesh_ahead) &&
+                write_text(output, "\nmesh_before_palette=") && write_decimal(output, last_video.mesh_before_palette) &&
+                write_text(output, "\nmesh_palette_q16=") && write_decimal(output, last_video.mesh_palette_q16) &&
                 write_text(output, "\nmesh_mem=") && write_decimal(output, last_video.mesh_mem) &&
                 write_text(output, "\n");
         }
@@ -3051,7 +3053,7 @@ static const char *workflow_failure;
 static int run_graphics_regression(struct Screen *screen, uint8_t *chunky)
 {
     static const struct drawing_fixture *const cases[] = {
-        &draw_sprites, &draw_cube_29, &draw_cube_173, &draw_layers, &draw_layers, &draw_layers
+        &draw_sprites, &draw_mesh3, &draw_cube_29, &draw_cube_173, &draw_layers, &draw_layers, &draw_layers
     };
     unsigned int round;
     ULONG baseline = 0U;
@@ -3061,6 +3063,7 @@ static int run_graphics_regression(struct Screen *screen, uint8_t *chunky)
         enum demo_state state = DEMO_STATE_SOURCE;
         const struct drawing_fixture *fixture = cases[round];
         const int objects = fixture == &draw_sprites;
+        const int mesh = fixture == &draw_mesh3;
         const int cube = fixture == &draw_cube_29 || fixture == &draw_cube_173;
         uint32_t source_checksum;
         const ULONG signals = FindTask(NULL)->tc_SigAlloc;
@@ -3076,12 +3079,16 @@ static int run_graphics_regression(struct Screen *screen, uint8_t *chunky)
         if (!verify_display_palette()) {
             return 0;
         }
-        workflow_failure = objects ? "graphics_objects" : cube ? "graphics_cube_xor" : "graphics_native";
+        workflow_failure = objects ? "graphics_objects" : mesh ? "graphics_mesh3" : cube ? "graphics_cube_xor" : "graphics_native";
         if (workflow_key(screen, chunky, &metrics, NULL, &state,
                            DEMO_RAWKEY_F5, 0U) != 0 || state != DEMO_STATE_RESULT ||
             last_framebuffer_checksum != fixture->pixel || last_planar_checksum != fixture->planar ||
             last_planar_lines != fixture->lines || !last_graphics_readback ||
             !last_mouse.muted || !last_mouse.restored ||
+            (mesh && (last_animation_frames != 3U || last_video.mesh_batches != 2U ||
+                last_video.mesh_draws != 4U || last_video.mesh_vertices != 68U ||
+                last_video.mesh_early != (supervisor_enabled ? 2U : 0U) ||
+                last_video.pf2_copies != 0U || last_c2p.calls != 2U)) ||
             (cube && (last_animation_frames != 1U || last_video.xor_batches != 1U ||
                 last_video.masked_words != 0U || last_c2p.calls != 0U)) ||
 #ifdef MIGA80_OBJECT_BENCH
@@ -3135,9 +3142,9 @@ static int write_graphics_report(const char *path, int passed)
         write_text(output, "\nplanar_checksum=") && write_hex32(output, last_planar_checksum) &&
         write_text(output, "\nplanar_lines=") && write_decimal(output, last_planar_lines) &&
         (passed ? write_text(output,
-            "\nrounds=6\npixel_pf1=pass\nplanar_pf2=pass\npf2_persistence=pass\nobjects_masked=pass\n"
+            "\nrounds=7\npixel_pf1=pass\nplanar_pf2=pass\npf2_persistence=pass\nobjects_masked=pass\n"
             "copper_palette_banks=pass\ncopper_palette_rgb=pass\n"
-            "direct_blitter=pass\nplanar_xor_readback=pass\ncube_29_173=pass\nclipping_octants_erase=pass\n"
+            "direct_blitter=pass\nplanar_xor_readback=pass\ncube_29_173=pass\nmesh3_readback=pass\nclipping_octants_erase=pass\n"
             "source_return=pass\nctrl_q_exit=pass\nresources_released=pass\n"
             "hosted_cleanup=pass\nresult=pass\n")
             : (write_text(output, "\nfailure=") &&

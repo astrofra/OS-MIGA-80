@@ -3,7 +3,7 @@
 Fantasy OS for the Amiga 1200
 
 The reference distribution is the versioned `release/miga80-<version>.adf`, a
-bootable development preview containing eight Lua demos in `SYS:demos`.
+bootable development preview containing nine Lua demos in `SYS:demos`.
 The floppy opens a black screen as soon as its boot block runs.
 Startup shows the centered project logo with an RGB accent, a brief glitch and an
 original “A–MI–GA” jingle synthesized on the 68000 and played through Paula.
@@ -18,6 +18,15 @@ scroll rather than being rejected. The planned HIRES editor is not implemented
 yet. Build with `gmake release`; validate with
 `gmake release-fs-uae`. The ADF and payload manifest are kept in `release/`
 for version control. See [distribution instructions](release/README.md).
+
+Double-click **cornell.lua** and press **F5** for two 20-second scenes.
+The first orbits a Cornell Box with fixed material colors and a historical
+caption on PIXEL. In *After Hours*, an articulated desk lamp follows a
+rocking cube. The cube's faces respond to the moving light. Both scenes
+use the [indexed PLANAR API](documentation/MIGA-80-planar-3d-roadmap.md#lua-contract)
+and the bundled MOD. [Watch the silent host preview](documentation/cornell-box.gif)
+or build an autoboot disk with `gmake cornell-adf`. It lands in
+`build/distribution/miga80-cornell.adf`.
 
 Double-click **orbys.lua** and press **F5** for a one-minute Lua study of
 [Orbys by POD](https://www.pouet.net/prod.php?which=66974). It uses the
@@ -46,8 +55,10 @@ each PF2 plane once. This cuts the modeled face traffic from 146.42 to
 span filler. See the [Lua music API](documentation/MIGA-80-mod-playback.md).
 
 The [planar 3D roadmap](documentation/MIGA-80-planar-3d-roadmap.md) measures
-the current cube's memory traffic and proposes an indexed mesh API, flat
-materials and a CPU/blitter schedule for a stock PAL A1200.
+the cube's memory traffic and compares two ways of presenting a frame.
+Run `gmake a1200-compare A1200_SCENES="cornell-sync cornell graphics"` to
+compare blocking `flip()` and pipelined `flip3()` with and without Fast RAM,
+then verify the rendered playfields against the host reference.
 
 The first hosted AmigaOS bootstrap can be built and tested from macOS with:
 

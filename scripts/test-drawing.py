@@ -68,8 +68,7 @@ def main():
                     '    uint32_t pixel, planar, lines;',
                     '    const char *source;',
                     '};']
-    check_fixture(*sys.argv[1:], root, 'mesh3')
-    for name in ('layers', 'sprites', 'cube-29', 'cube-173'):
+    for name in ('layers', 'sprites', 'mesh3', 'cube-29', 'cube-173'):
         values, source = check_fixture(*sys.argv[1:], root, name)
         symbol = 'draw_' + name.replace('-', '_')
         declarations.extend([f'static const struct drawing_fixture {symbol} = {{',

@@ -21,12 +21,19 @@ The disk includes nine Lua demos.
   cube-solid.lua    Ten-second solid cube with flat lighting, blitter.
   cube-solid-chunky.lua  Same solid cube, ASM spans and Kalms C2P.
   color-responses.lua    Palette and dithering study.
-  cornell.lua       Cornell Box, indexed 3D and a slow camera orbit.
+  cornell.lua       Cornell Box and After Hours, two indexed 3D scenes.
   orbys.lua         Orbys by POD (2016), adapted with 64 masked BOBs.
 
 Cornell, Orbys and both solid cubes play mods/93_10_12_A_SYNTH_1.mod
 via Paula and CIA.
 The music stops when the demo ends or ESC is pressed.
+
+CORNELL.LUA
+
+The first 20 seconds orbit a Cornell Box with fixed material colors.
+The historical credits stay on PIXEL while the box moves on PLANAR.
+After Hours uses the next 20 seconds to test a moving light on a cube.
+Both scenes use flip3() to prepare geometry during a screen change.
 
 OPENING A DEMO
 

@@ -1,6 +1,6 @@
 # Planar 3D on a stock Amiga 1200
 
-**Engineering roadmap · 2026-12-21 · baseline 0.4.1 (`f09ce25`) · indexed renderer prototype**
+**Engineering roadmap · 2026-12-21 · baseline 0.4.1 (`f09ce25`) · updated for 0.5.0**
 
 Build one indexed, flat-lit cube that reaches **25 distinct frames per second**
 with the MOD playing on a PAL 68EC020, 2 MiB of Chip RAM and no Fast RAM.
@@ -269,6 +269,15 @@ end
 | `cls(color)`, `flip()` | Keep their existing layer and publication semantics. A mesh never clears or presents implicitly. |
 | `flip3()` | Present both playfields. After the first confirmed frame the supervised worker can prepare the next frame before Intuition acknowledges the swap. Direct execution stays synchronous. |
 
+| `mesh()` name | ID | Shared vertices | Use |
+| --- | ---: | ---: | --- |
+| `"cube"` | 1 | 8 | Six face normals and the lighting ramp |
+| `"cornell"` | 2 | 44 | Open room, emitter, blocks, shadows and wall accents |
+| `"desk"` | 3 | 16 | Stage and lamp base |
+| `"pool"` | 4 | 16 | Patch of light and a contact shadow |
+| `"link"` | 5 | 14 | Pivot and arm, instanced twice |
+| `"lamp"` | 6 | 22 | Rectangular LED head |
+
 The initial library lives in [mesh3.c](../src/graphics/mesh3.c). It uses
 signed 16-bit coordinates in units of 1/128, four byte-sized indices per
 quad, a constant ink or a signed normal axis, and explicit pairs of vertex
@@ -301,15 +310,17 @@ six service addresses at offsets 140 through 160 in the drawing context.
 
 ## Cornell Box first pass
 
-The [Cornell reference](https://bowers.cornell.edu/cornell-box) uses a red
-left wall, green right wall, ceiling light and two blocks. The overlay
-credits the authors of the [1984 radiosity paper](https://dl.acm.org/doi/10.1145/964965.808601).
+The [current Cornell reference](https://bowers.cornell.edu/computer-graphics)
+uses a red left wall, green right wall, ceiling light and two blocks.
+The overlay credits the authors of the [1984 radiosity paper](https://dl.acm.org/doi/10.1145/964965.808601).
+[Cornell's history](https://bowers.cornell.edu/cornell-box) distinguishes
+the empty 1984 room from later experiments with occluding objects.
 The study uses flat inks for the walls, light, blocks and floor shadows.
 The camera orbit is the inverse of rotating the room around its centre
 before translating it down the view axis. Static PIXEL text needs a single
 conversion on each of the two animation buffers.
 
-The original 20-second experiment uses the same scene, MOD and PAL A1200
+The original 20-second experiment at `e581fef` uses the same scene, MOD and PAL A1200
 settings in all four runs. Only the flip call and Fast RAM setting change.
 Each result is a single FS-UAE run at accuracy 1.
 
@@ -319,10 +330,71 @@ Each result is a single FS-UAE run at accuracy 1.
 | 2 MiB Chip + 4 MiB Fast | 92 | 4.58 | 105 | 5.21 | 103 |
 
 Every frame transformed 44 vertices, used one resolved batch, and caused
-zero PF2 preservation copies. Both runs converted PIXEL twice per program.
+zero PF2 preservation copies. All four runs converted PIXEL twice per program.
 The first flip starts the clock, the last submission is drained on exit.
 This measures overlap with display acknowledgement. All blits are complete
 before the swap request. Timings on a physical machine remain open.
+
+## Two-scene demo
+
+[Run the Lua source](../assets/demo/cornell.lua) or view the
+[silent animation](cornell-box.gif). The preview samples the host renderer
+at 10 fps. Run `gmake cornell-preview` with ImageMagick installed to
+rebuild the GIF in `build/distribution`. This checks 400 sampled poses.
+Emulated display rates are measured separately below.
+
+The first 20 seconds use the room and `RESPONSE_CORNELL`. The two wall
+colors, floor shadows and ceiling emitter are authored inks. There is no
+radiosity solver. A synchronous black frame clears the captions before
+the palette switches. The same MOD continues through the transition.
+
+*After Hours* uses `RESPONSE_STUDIO` for the next 20 seconds. Lua transforms
+two copies of the arm around separate pivots. It steers a rectangular lamp
+towards the cube and passes the changing direction to `light3()`. The
+height of the cube centre is the floor height plus the sum of the absolute
+values of the Y row of its rotation matrix. This keeps the supporting
+corner on the desk while the cube tips. The light patch and contact shadow
+are flat geometry. Only the cube uses the moving light for face colors.
+
+The 68020 allocates 25,884 bytes of public scratch per program that uses
+the renderer. On these runs the OS placed it in Chip RAM on the stock
+machine and in Fast RAM on the expanded machine. Bitmaps stay in Chip RAM.
+Convex quads use their four exterior edges. If rounding changes convexity,
+the triangle path preserves the original coverage. A row can hold 40
+color transitions. The worker reserves the worst case before appending
+a mesh. Overflow falls back to ordered primitives. Each lamp frame
+transforms 90 vertices across six instances, then issues one resolved
+batch with four clears and four fills.
+
+### Paired runs
+
+Run `gmake a1200-compare A1200_SCENES="cornell-sync cornell graphics"`.
+The harness changes the two `flip3()` calls to `flip()` for the control
+and checks both native binaries against their respective host encodings.
+Each cell below is one PAL A1200 FS-UAE run with 2 MiB of Chip RAM and
+the bundled four-channel MOD. The palette switch provides the split time.
+The room interval includes the black transition. The lamp interval includes
+the new caption. Each row counts only the mesh images in that interval.
+
+| Scene | Fast RAM | Blocking frames | Blocking fps | Early frames | Early fps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cornell Box | 0 | 101 | 5.01 | 114 | 5.63 |
+| Cornell Box | 4 MiB | 127 | 6.29 | 166 | 8.21 |
+| After Hours | 0 | 126 | 6.35 | 157 | 7.91 |
+| After Hours | 4 MiB | 164 | 8.28 | 225 | 11.35 |
+
+The worker began the next mesh while replies were pending 268 times
+on Chip RAM and 388 times with Fast RAM. Both controls recorded zero.
+All runs recorded zero PF2 copies and four PIXEL conversions, one per
+caption per hidden bitmap. The 25 fps target remains open. Profile row
+painting and seed writes separately before changing the DMA schedule.
+
+`gmake cornell-test` compares the native row output with ordered CPU
+triangles at 160 timestamps. It also checks wire edges, clipping, light
+extremes and guarded code against the GNU assembler. The graphics test
+reads back a fixed Cornell pose after WIRE and a pair of solid cubes.
+Use `gmake cornell-adf` for a dedicated boot disk and `gmake cornell-fs-uae`
+for a complete run with the release executable.
 
 ## Scheduling one frame
 

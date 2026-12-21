@@ -1316,7 +1316,8 @@ static int response_constant(const struct token *token, uint32_t *value)
         "RESPONSE_MUTED_METROPOLIS", "RESPONSE_PANCHRO_MONO",
         "RESPONSE_NTSC_1953", "RESPONSE_PAL_SECAM_625",
         "RESPONSE_OSKM_1960", "RESPONSE_DEUTAN_2009",
-        "RESPONSE_PROTAN_2009", "RESPONSE_VIOLET_DRIVE", "RESPONSE_CORNELL"
+        "RESPONSE_PROTAN_2009", "RESPONSE_VIOLET_DRIVE", "RESPONSE_CORNELL",
+        "RESPONSE_STUDIO"
     };
     unsigned int index;
 
@@ -1338,16 +1339,26 @@ static int parse_primary(struct parser *parser)
     uint32_t response;
 
     if (current_identifier_is(parser, "mesh")) {
+        static const char *const names[] = {
+            [MIGA80_MESH_CUBE] = "cube", [MIGA80_MESH_CORNELL] = "cornell",
+            [MIGA80_MESH_DESK] = "desk", [MIGA80_MESH_POOL] = "pool",
+            [MIGA80_MESH_LINK] = "link", [MIGA80_MESH_LAMP] = "lamp"
+        };
         uint32_t id;
         parser_advance(parser);
         if (!expect(parser, TOKEN_LEFT_PAREN)) { return MIGA80_INVALID_NODE; }
-        if (parser->current.kind == TOKEN_STRING_LITERAL && token_is_word(&parser->current, "cube")) {
-            id = MIGA80_MESH_CUBE;
-        } else if (parser->current.kind == TOKEN_STRING_LITERAL && token_is_word(&parser->current, "cornell")) {
-            id = MIGA80_MESH_CORNELL;
-        } else {
+        if (parser->current.kind != TOKEN_STRING_LITERAL) {
             set_diagnostic(parser->diagnostic, token.line, token.column,
-                           "mesh requires the literal name 'cube' or 'cornell'");
+                           "mesh requires a literal name");
+            parser->failed = 1;
+            return MIGA80_INVALID_NODE;
+        }
+        for (id = 1; id < sizeof(names)/sizeof(names[0]); ++id) {
+            if (token_is_word(&parser->current, names[id])) { break; }
+        }
+        if (id == sizeof(names)/sizeof(names[0])) {
+            set_diagnostic(parser->diagnostic, token.line, token.column,
+                           "unknown built-in mesh");
             parser->failed = 1;
             return MIGA80_INVALID_NODE;
         }

@@ -709,9 +709,9 @@ miga80-demo-adf-fs-uae-direct: $(MIGA80_DEMO_ADF)
 DRAWING_TEST_PROGRAM := $(HOST_BUILD_DIR)/drawing/test
 DRAWING_TEST_HEADER := build/generated/drawing_test_data.h
 DRAWING_TEST_SOURCES := tests/host/drawing/main.c tests/host/drawing/triangles.c \
-        tests/host/drawing/sprites.c src/graphics/sprites.c src/graphics/drawing.c src/graphics/triangle.c src/graphics/planar_fill.c
+        tests/host/drawing/sprites.c src/graphics/mesh3.c src/graphics/sprites.c src/graphics/drawing.c src/graphics/triangle.c src/graphics/planar_fill.c
 
-$(DRAWING_TEST_PROGRAM): $(DRAWING_TEST_SOURCES) src/graphics/planar_fill.h src/graphics/fill_row.h tests/host/drawing/check_planar_fill.h $(FONT4X8_GENERATED_HEADER) \
+$(DRAWING_TEST_PROGRAM): $(DRAWING_TEST_SOURCES) src/graphics/mesh3.h src/graphics/planar_fill.h src/graphics/fill_row.h tests/host/drawing/check_planar_fill.h $(FONT4X8_GENERATED_HEADER) \
         src/graphics/drawing.h src/graphics/sprites.h $(COMPILER_SOURCES) $(COMPILER_HEADERS) \
         $(COMPILER_ENCODER_SOURCE) $(COMPILER_ENCODER_HEADER) compiler/abi/runtime.h Makefile
 	@mkdir -p $(dir $@)
@@ -1560,7 +1560,7 @@ orbys-fs-uae: $(ORBYS_ADF) orbys-test
 
 CORNELL_ADF := $(DISTRIBUTION_DIR)/miga80-cornell.adf
 CORNELL_REPORT := $(REPORT_DIR)/cornell-host.txt
-.PHONY: cornell-test cornell-adf cornell-fs-uae
+.PHONY: cornell-test cornell-adf cornell-fs-uae cornell-preview
 check: cornell-test
 MESH3_TEST := $(HOST_BUILD_DIR)/cornell/test
 MESH3_SOURCES := tests/host/mesh3/main.c src/graphics/mesh3.c src/graphics/drawing.c src/graphics/triangle.c
@@ -1580,6 +1580,13 @@ cornell-test: $(COMPILER_ENCODER_TEST_PROGRAM) assets/demo/cornell.lua $(MESH3_T
 	# GNU appends the string pool after the executable code.
 	$(PYTHON) -c 'from pathlib import Path; d=Path("$(HOST_BUILD_DIR)/cornell"); assert (d/"gnu.bin").read_bytes().startswith((d/"main.bin").read_bytes())'
 	$(MESH3_TEST) assets/demo/cornell.lua $(HOST_BUILD_DIR)/cornell
+
+# Optional host preview. Only this target uses ImageMagick.
+cornell-preview: $(MESH3_TEST) assets/demo/cornell.lua
+	@mkdir -p $(HOST_BUILD_DIR)/cornell/preview $(DISTRIBUTION_DIR)
+	$< assets/demo/cornell.lua $(HOST_BUILD_DIR)/cornell/preview --preview
+	magick -limit thread 3 -delay 10 -loop 0 $(HOST_BUILD_DIR)/cornell/preview/frame-*.ppm \
+		-layers Optimize $(DISTRIBUTION_DIR)/miga80-cornell.gif
 
 cornell-adf: $(CORNELL_ADF)
 $(CORNELL_ADF): $(MIGA80_RELEASE_ADF) assets/demo/Startup-Cornell
@@ -1686,7 +1693,7 @@ intro-test: $(INTRO_HOST_PROGRAM)
 
 SOLID_CUBE_TEST_PROGRAM := $(HOST_BUILD_DIR)/solid-cube/test
 $(SOLID_CUBE_TEST_PROGRAM): tests/host/solid-cube/main.c src/graphics/drawing.c src/graphics/triangle.c \
-        src/graphics/planar_fill.c src/graphics/planar_fill.h tests/host/drawing/check_planar_fill.h \
+        src/graphics/planar_fill.c src/graphics/planar_fill.h src/graphics/fill_row.h tests/host/drawing/check_planar_fill.h \
         src/graphics/drawing.h src/graphics/sprites.h $(COMPILER_SOURCES) $(COMPILER_HEADERS) Makefile
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(PROJECT_CPPFLAGS) $(COMPILER_CPPFLAGS) $(HOST_CFLAGS) \

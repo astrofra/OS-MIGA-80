@@ -116,7 +116,7 @@ edge checks for zero before decrementing, changes only CCR on the permitted
 path, and reports fault 3 through the core handler on exhaustion. Unguarded
 O0/O1 oracle images retain their original context requirements.
 
-The optional drawing profile extends the guarded prefix to 140 bytes.
+The optional drawing profile extends the guarded prefix to 164 bytes.
 
 | Offset | Drawing profile field |
 |---:|---|
@@ -146,6 +146,17 @@ The optional drawing profile extends the guarded prefix to 140 bytes.
 | `128` | `spr_flags` takes D0/D1 = horizontal/vertical mirror flags |
 | `132` | `spr_size` takes D0/D1 = width/height in cells |
 | `136` | `spr` queues D0/D1/D2 = tile/x/y |
+| `140` | `view3` takes Q16.16 focal length, near and far distances in D0/D1/D2 |
+| `144` | `pos3` takes Q16.16 translation in D0/D1/D2 |
+| `148` | `rot3` takes Q16.16 radians in D0/D1/D2 |
+| `152` | `light3` takes a Q16.16 light vector in D0/D1/D2 |
+| `156` | `draw3` takes a u8 mesh ID and u8 mode in D0/D1 |
+| `160` | `flip3` presents both layers and permits early worker release, with no arguments |
+
+`mesh("name")` resolves to an immediate byte at compile time. The renderer
+accepts handles 1 through 6 in the [built-in catalog](MIGA-80-planar-3d-roadmap.md#lua-contract).
+`FLAT` and `WIRE` encode 0 and 1. Only the six runtime calls above extend
+the optional context. The guarded prefix and all previous offsets are unchanged.
 
 `spr` evaluates its arguments in source order. The three ordered effects
 `spr_flags`, `spr_size` and `spr` consume the normalized arguments from the

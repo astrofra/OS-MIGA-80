@@ -334,17 +334,24 @@ frames, seconds = int(amiga["frames"]), int(amiga["elapsed_q16"]) / 65536
 lines, conversions = int(amiga["planar_lines"]), int(amiga["c2p_calls"])
 copies, discards = int(amiga["pf2_copies"]), int(amiga["pf2_discards"])
 if mode.startswith("CORNELL"):
-    assert frames >= 3 and 20 <= seconds < 21, amiga
-    assert 990 <= int(amiga["music_ticks"]) < 1070, amiga
-    assert lines == 0 and conversions == 2, amiga
+    assert frames >= 6 and 40 <= seconds < 41, amiga
+    assert 1980 <= int(amiga["music_ticks"]) < 2100, amiga
+    assert lines == 0 and conversions == 4, amiga
     assert copies == 0 and discards == frames - 1, amiga
-    assert int(amiga["mesh_draws"]) == int(amiga["mesh_batches"]) == frames, amiga
-    assert int(amiga["mesh_vertices"]) == 44 * frames, amiga
+    # One synchronous black frame separates the two sets of materials.
+    room = int(amiga["mesh_before_palette"])
+    lamp = int(amiga["mesh_batches"]) - room
+    assert room >= 2 and lamp >= 2 and room + lamp == frames - 1, amiga
+    assert 20 <= int(amiga["mesh_palette_q16"]) / 65536 < 21, amiga
+    assert int(amiga["mesh_draws"]) == room + 6 * lamp, amiga
+    assert int(amiga["mesh_vertices"]) == 44 * room + 90 * lamp, amiga
+    # The transition also clears the four PF1 planes that held the first caption.
+    assert int(amiga["blitter_batches"]) == frames + 1, amiga
     early, ahead = int(amiga["mesh_early"]), int(amiga["mesh_ahead"])
-    assert early == (frames - 1 if mode == "CORNELL" else 0), amiga
-    assert 0 < ahead <= frames - 2 if early else ahead == 0, amiga
+    assert early == (frames - 2 if mode == "CORNELL" else 0), amiga
+    assert (0 < ahead <= frames - 4 if early else ahead == 0), amiga
     print(f"PASS  {ahead} preparations started before display acknowledgement, "
-          f"{frames} resolved meshes and just two PF1 conversions")
+          f"{room} room and {lamp} lamp batches, four PF1 conversions")
 elif mode == "ORBYS":
     # Only the mountain background and its replacement need both bitmaps.
     assert copies == 2 and discards > 0, amiga

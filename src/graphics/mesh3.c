@@ -60,10 +60,69 @@ static const struct quad room_faces[] = {
 static const struct edge3 room_edges[] = {
     BOX_EDGES(0), RING(8), BOX_EDGES(12), BOX_EDGES(20)
 };
+/* After Hours. The links share one pivot-relative mesh. The broad LED
+ * bar, teal castings and brass square pivots stay in their own materials
+ * while the orange cube uses a camera-space light supplied by Lua. */
+static const struct point3 desk_points[] = {
+    {-555,-240,320}, {555,-240,320}, {350,-240,-235}, {-350,-240,-235},
+    {-410,-205,-56}, {-254,-205,-56}, {-254,-240,-56}, {-410,-240,-56},
+    {-410,-205,56}, {-254,-205,56}, {-254,-240,56}, {-410,-240,56},
+    {-408,-225,-57}, {-256,-225,-57}, {-256,-234,-57}, {-408,-234,-57}
+};
+static const struct quad desk_faces[] = {
+    {{0,1,2,3},1,0}, {{8,9,5,4},12,0}, {{5,9,10,6},11,0},
+    {{4,5,6,7},11,0}, {{12,13,14,15},13,0}
+};
+static const struct edge3 desk_edges[] = { RING(0), BOX_EDGES(4) };
+
+/* A small floor light and a contact shadow ride beneath the cube.
+ * Three strips share the same vertices along the sides of each octagon. */
+static const struct point3 pool_points[] = {
+    {-154,-240,183}, {154,-240,183}, {252,-240,69}, {252,-240,-62},
+    {147,-240,-173}, {-147,-240,-173}, {-252,-240,-62}, {-252,-240,69},
+    {-106,-240,125}, {151,-240,125}, {198,-240,52}, {198,-240,-31},
+    {132,-240,-110}, {-99,-240,-110}, {-130,-240,-35}, {-130,-240,52}
+};
+static const struct quad pool_faces[] = {
+    {{0,1,2,7},10,0}, {{7,2,3,6},10,0}, {{6,3,4,5},10,0},
+    {{8,9,10,15},1,0}, {{15,10,11,14},1,0}, {{14,11,12,13},1,0}
+};
+#define OCTAGON(n) {n,n+1}, {n+1,n+2}, {n+2,n+3}, {n+3,n+4}, {n+4,n+5}, {n+5,n+6}, {n+6,n+7}, {n+7,n}
+static const struct edge3 pool_edges[] = { OCTAGON(0), OCTAGON(8) };
+
+static const struct point3 link_points[] = {
+    {-17,288,0}, {17,288,0}, {17,0,0}, {-17,0,0},
+    {4,288,0}, {4,0,0}, {-23,23,-3}, {23,23,-3}, {23,-23,-3}, {-23,-23,-3},
+    {-10,10,-4}, {10,10,-4}, {10,-10,-4}, {-10,-10,-4}
+};
+static const struct quad link_faces[] = {
+    {{0,1,2,3},11,0}, {{4,1,2,5},12,0}, {{6,7,8,9},13,0}, {{10,11,12,13},11,0}
+};
+static const struct edge3 link_edges[] = { RING(0), RING(6), RING(10) };
+
+static const struct point3 lamp_points[] = {
+    {-86,11,0}, {86,11,0}, {103,-32,0}, {-103,-32,0},
+    {-103,-32,0}, {103,-32,0}, {93,-45,0}, {-93,-45,0},
+    {-22,28,-1}, {22,28,-1}, {22,-16,-1}, {-22,-16,-1},
+    {-10,16,-2}, {10,16,-2}, {10,-4,-2}, {-10,-4,-2},
+    {-93,-11,0}, {93,-11,0}, {-80,-45,0}, {80,-45,0}, {70,-56,0}, {-70,-56,0}
+};
+static const struct quad lamp_faces[] = {
+    {{0,1,2,3},12,0}, {{16,17,2,3},11,0}, {{4,5,6,7},14,0},
+    {{18,19,20,21},15,0}, {{8,9,10,11},13,0}, {{12,13,14,15},11,0}
+};
+static const struct edge3 lamp_edges[] = {
+    RING(0), {5,6}, {6,7}, {7,4}, RING(8), RING(12), RING(18)
+};
+
 #define MESH(p,f,e) { p, f, e, LENGTH(p), LENGTH(f), LENGTH(e) }
 static const struct mesh meshes[] = {
-    MESH(cube_points, cube_faces, cube_edges),
-    MESH(room_points, room_faces, room_edges)
+    [MIGA80_MESH_CUBE - 1] = MESH(cube_points, cube_faces, cube_edges),
+    [MIGA80_MESH_CORNELL - 1] = MESH(room_points, room_faces, room_edges),
+    [MIGA80_MESH_DESK - 1] = MESH(desk_points, desk_faces, desk_edges),
+    [MIGA80_MESH_POOL - 1] = MESH(pool_points, pool_faces, pool_edges),
+    [MIGA80_MESH_LINK - 1] = MESH(link_points, link_faces, link_edges),
+    [MIGA80_MESH_LAMP - 1] = MESH(lamp_points, lamp_faces, lamp_edges)
 };
 
 static int32_t clamp(int32_t value, int32_t low, int32_t high)
@@ -138,7 +197,7 @@ static int32_t component(const int32_t row[3], const struct point3 *p)
 
 static void project(const struct miga80_mesh3 *s, struct miga80_vertex3 *p)
 {
-    /* At most 67 units times 1024 pixels. Saturate extreme projections
+    /* At most 71 units times 1024 pixels. Saturate extreme projections
      * before handing them to the signed screen-space edge walkers. */
     int32_t d = p->z * 16;
     int32_t x = p->x * s->focal, y = p->y * s->focal;
@@ -163,7 +222,7 @@ static void transform(struct miga80_mesh3 *s, const struct mesh *mesh)
 }
 
 /* Always interpolate from the shallower endpoint, even for the adjacent
- * face with reversed winding. Edge differences are below four units. */
+ * face with reversed winding. Edge differences are below ten units. */
 static struct miga80_vertex3 cut(const struct miga80_mesh3 *s,
     const struct miga80_vertex3 *a, const struct miga80_vertex3 *b, int32_t z)
 {
@@ -198,7 +257,7 @@ static unsigned int clip(const struct miga80_mesh3 *s, const struct miga80_verte
 
 static void face(struct miga80_mesh3 *s, const struct quad *q)
 {
-    unsigned int i, n = 4U, color = shade(s, q);
+    unsigned int i, n = 4U, color = shade(s, q), start = s->triangle_count;
     struct miga80_vertex3 *p = s->clip[0];
     int near_clip = 0, far_clip = 0;
     for (i = 0; i < 4U; ++i) {
@@ -219,9 +278,11 @@ static void face(struct miga80_mesh3 *s, const struct quad *q)
     for (i = 2; i < n; ++i) {
         const struct miga80_vertex3 *a = p, *b = p + i - 1U, *c = p + i;
         if ((b->u - a->u) * (c->v - a->v) <= (c->u - a->u) * (b->v - a->v)) { continue; }
+        s->quad_start[s->triangle_count] = 0;
         s->triangles[s->triangle_count++] = (struct miga80_draw_triangle){
             a->u, a->v, b->u, b->v, c->u, c->v, color };
     }
+    if (n == 4U && s->triangle_count == start + 2U) { s->quad_start[start] = 1; }
 }
 
 static void wire(const struct miga80_mesh3 *s, const struct mesh *mesh,
@@ -240,17 +301,27 @@ static void wire(const struct miga80_mesh3 *s, const struct mesh *mesh,
     }
 }
 
-static int resolve(struct miga80_mesh3 *s)
+static int resolve(struct miga80_mesh3 *s, enum miga80_mesh3_batch batch)
 {
     unsigned int y, i;
     struct miga80_draw_spans *spans = &s->spans;
-    for (y = 0; y < 256; ++y) { s->rows[y].count = 0; }
-    s->first_word = 16U; s->top = 256U;
-    s->end_word = s->bottom = 0U;
+    if (batch == MIGA80_MESH_BEGIN) {
+        for (y = 0; y < 256; ++y) { s->rows[y].count = 0; }
+        s->first_word = 16U; s->top = 256U;
+        s->end_word = s->bottom = s->batch_triangles = s->max_events = 0U;
+    } else if (s->max_events + 2U * s->triangle_count > LENGTH(s->rows[0].edges)) {
+        /* Reserve before modifying an earlier instance's rows. A failed
+         * append uses ordered triangles after that complete batch. */
+        return 0;
+    }
     for (i = 0; i < s->triangle_count; ++i) {
         unsigned int first, end;
         const struct miga80_draw_triangle *t = s->triangles + i;
-        if (!miga80_draw_triangle_spans(spans, t)) { continue; }
+        int quad = s->quad_start[i] ? miga80_draw_quad_spans(spans, t, t+1) : -1;
+        if (quad >= 0) {
+            ++i;
+            if (!quad) { continue; }
+        } else if (!miga80_draw_triangle_spans(spans, t)) { continue; }
         first = miga80_span_first_word(spans);
         end = miga80_span_end_word(spans);
         if (first < s->first_word) { s->first_word = first; }
@@ -262,13 +333,15 @@ static int resolve(struct miga80_mesh3 *s)
             if (spans->left[y] >= spans->right[y]) { continue; }
             if (row->count > LENGTH(row->edges) - 2U) { return 0; }
             miga80_paint_span(row->edges, &row->count, spans->left[y], spans->right[y], t->color);
+            if (row->count > s->max_events) { s->max_events = row->count; }
         }
     }
-    return s->top < s->bottom;
+    s->batch_triangles += s->triangle_count;
+    return s->top < s->bottom && s->first_word < s->end_word;
 }
 
 int miga80_mesh3_draw(struct miga80_mesh3 *s, struct miga80_draw_surface *surface,
-                      uint32_t id, uint32_t mode, int zero_clear)
+                      uint32_t id, uint32_t mode, enum miga80_mesh3_batch batch)
 {
     const struct mesh *mesh;
     unsigned int i;
@@ -282,7 +355,7 @@ int miga80_mesh3_draw(struct miga80_mesh3 *s, struct miga80_draw_surface *surfac
     transform(s, mesh);
     if (mode == MIGA80_MESH_WIRE) { wire(s, mesh, surface); return 0; }
     for (i = 0; i < mesh->face_count; ++i) { face(s, mesh->faces + i); }
-    if (zero_clear && resolve(s)) { return 1; }
+    if (batch != MIGA80_MESH_ORDERED && resolve(s, batch)) { return 1; }
     /* Preserve preceding artwork and command order for mixed batches. */
     for (i = 0; i < s->triangle_count; ++i) { miga80_draw_triangle(surface, s->triangles + i); }
     return 0;
