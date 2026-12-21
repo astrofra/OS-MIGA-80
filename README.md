@@ -21,7 +21,9 @@ for version control. See [distribution instructions](release/README.md).
 
 Double-click **orbys.lua** and press **F5** for a one-minute Lua study of
 [Orbys by POD](https://www.pouet.net/prod.php?which=66974). It uses the
-bundled MOD to cue a rotating lattice of spheres and a spiral tunnel.
+bundled MOD to cue a rotating lattice of 64 spheres and a spiral tunnel.
+The spheres use a 16 × 16 tile generated in Lua with `sset()`. Every frame
+queues 64 calls to `spr()` and keeps the background on PLANAR.
 `gmake orbys-adf` builds a separate autoboot copy in
 `build/distribution/miga80-orbys.adf`. Press ESC to stop and F5 to replay.
 The [Orbys measurements](documentation/MIGA-80-orbys.md) compare PLANAR
@@ -44,10 +46,11 @@ graphics-report schema tests. It also compiles and inspects the Hunk
 executables, runs the hosted bootstrap through `vamos` and FS-UAE, then
 executes the 256 × 256 AGA screen regression under FS-UAE.
 
-Native drawing now targets both playfields: `layer(PIXEL)` selects PF1/front
-with CPU Bresenham and C2P; `layer(PLANAR)` selects PF2/back with direct blitter
-line mode. The ADF includes `DATA/LAYERS.LUA`. See
-[drawing primitives and tests](documentation/MIGA-80-drawing-primitives.md).
+The display combines three logical layers. `layer(PLANAR)` draws directly
+into PF2 with the blitter. `layer(PIXEL)` selects a chunky buffer converted
+into PF1. `spr()` submits masked objects on top, and `layer(OBJECTS)` lets
+`cls(0)` clear the pending list. See the [sprite example and drawing
+reference](documentation/MIGA-80-drawing-primitives.md#sprite-sheet-and-object-list).
 
 The Lua wireframe cube adds fixed-point `sin`/`cos`, `cls`, `flip` and `time`,
 with direct blitter drawing, synchronized double buffering and a ten-second
@@ -101,8 +104,10 @@ initialized declarations, reassignment, one final return, arithmetic, all six
 comparisons (`!=` aliases `~=`), nested `if`/`then`/`else`/`end`, and nested
 `while`/`do`/`end` loops with loop-carried values, `break`, and `continue`.
 It also accepts an explicit `void` result and the statement-only
-`pset(i32, i32, u8)`, `layer(PLANAR/PIXEL)`, and
+`pset(i32, i32, u8)`, `layer(PLANAR/PIXEL/OBJECTS)`, and
 `line(i32, i32, i32, i32, u8)`, `tri(x0,y0,x1,y1,x2,y2,color)`, `cls(u8)` and `flip()` runtime intrinsics.
+The sprite API includes `spr(n,x,y[,w,h,flip_x,flip_y])`, `sset(x,y,c)`,
+`sget(x,y)`, `pal(a,b)` and `palt(c,t)`. The sheet contains 256 cells of 8 × 8 pixels.
 `sin(fix)`, `cos(fix)` and `time()` return `fix` values.
 Signed integer `/` truncates toward zero, unsigned integer `/` uses `DIVU.L`, and
 statement-only `/=` follows the target numeric type; all use controlled
@@ -111,7 +116,7 @@ kept in canonical sign- or zero-extended 32-bit ABI values. Signed Q16.16
 `fix` values support decimal literals, `+`, `-`, unary negation, multiplication,
 division, comparisons, explicit checked `fix(i32)`, and truncating `i32(fix)`
 with bit-exact host/68020 semantics. The typed IR carries
-up to 32 basic blocks.
+up to 64 basic blocks.
 Multiple loop-control sites are folded through bounded binary funnels into a
 canonical latch and exit. Assembly generation defaults to the value-IR `-O1` backend;
 `-O0` keeps the stack baseline for comparison. `-O1` removes dead assignments,

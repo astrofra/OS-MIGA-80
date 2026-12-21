@@ -21,7 +21,7 @@ The disk includes eight Lua demos.
   cube-solid.lua    Ten-second solid cube with flat lighting, blitter.
   cube-solid-chunky.lua  Same solid cube, ASM spans and Kalms C2P.
   color-responses.lua    Palette and dithering study.
-  orbys.lua         One-minute Lua study of Orbys by POD (2016).
+  orbys.lua         Orbys by POD (2016), adapted with 64 masked BOBs.
 
 Orbys and both solid cubes play mods/93_10_12_A_SYNTH_1.mod via Paula and CIA.
 The music stops when the demo ends or ESC is pressed.
@@ -118,6 +118,29 @@ FS-UAE comparisons are documented in the source repository.
 The older source-view and cube autoboot ADFs under build/distribution are
 development/test variants. Their compatibility paths remain DATA/DEFAULT.LUA,
 DATA/LAYERS.LUA and DATA/CUBE.LUA. The versioned ADF in release/ is the reference disk.
+
+SPRITES AND OBJECTS
+
+Each run starts with a blank 128 x 128 sheet of 8 x 8 cells. sset(x,y,c)
+writes an ink (0..15). sget(x,y) returns the original ink. Coordinates are
+i32. Outside the sheet reads return 0 and writes do nothing.
+
+spr(n,x,y) queues cell n at its top left, clipped to the screen.
+spr(n,x,y,w,h,flip_x,flip_y) takes optional cell counts (default 1,1)
+and booleans (default false,false). Cells run from 0 to 255 in rows of 16.
+Use u8 for n,w,h and inks. Empty or out-of-sheet rectangles are ignored.
+For example, spr(0,120,120,2,2) draws the top left 16 x 16 pixels.
+
+pal(a,b) maps sprite ink a to b. palt(a,true) skips source ink a.
+Only ink 0 starts transparent. palt(a,false) makes a write its mapped ink.
+Maps are stored per call. The sheet itself is read at flip time.
+
+spr always targets OBJECTS, above PIXEL and PLANAR. The first 128 visible
+requests are accepted per frame. Later objects cover earlier ones.
+flip() displays the list and starts a fresh one. On layer(OBJECTS), cls(0)
+discards pending objects. Switch to PIXEL or PLANAR for bitmap primitives.
+The blitter draws masked objects into PF1. A static PF2 needs no redraw.
+See demos/orbys.lua for a spinning 4 x 4 x 4 grid of 16 x 16 sprites.
 
 MOD MUSIC
 

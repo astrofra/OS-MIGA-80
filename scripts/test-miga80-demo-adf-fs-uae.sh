@@ -295,6 +295,12 @@ if mode == "ORBYS":
     assert 3000 <= int(amiga["music_ticks"]) < 3120, amiga
     assert frames >= 8 and 60.7 <= seconds < 62, amiga
     assert lines > 112 and 0 < conversions < frames, amiga
+    balls = int(amiga["object_frames"])
+    span = int(amiga["object_span_q16"]) / 65536
+    assert balls > 1 and int(amiga["object_count"]) == 64 * balls, amiga
+    assert int(amiga["object_c2p_calls"]) == 0 and span > 0, amiga
+    print(f"PASS  {balls} frames of 64 masked BOBs, no C2P, "
+          f"{(balls-1)/span:.2f} fps between first and last presentation")
 else:
     assert frames >= 2 and 12 <= seconds < 13, amiga
     assert 590 <= int(amiga["music_ticks"]) < 665, amiga
@@ -390,7 +396,7 @@ if [ "$MIGA80_MODE" = GRAPHICSTEST ] || [ "$MIGA80_MODE" = GRAPHICSTEST_DIRECT ]
   fi
   /bin/cp "$MIGA80_REPORT" \
     "$MIGA80_PROJECT_ROOT/build/reports/$MIGA80_GRAPHICS_REPORT"
-  printf 'PASS  native PLANAR blitter and PIXEL CPU match reference and both playfields\n'
+  printf 'PASS  masked OBJECTS, PLANAR blitter and PIXEL CPU match the host reference on both playfields\n'
 fi
 
 if [ "$MIGA80_MODE" = BROWSERTEST ]; then
