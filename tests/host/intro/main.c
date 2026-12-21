@@ -29,6 +29,7 @@ int main(int argc, char **argv)
     uint8_t image[MIGA80_INTRO_STRIP_BYTES + 32U];
     int8_t audio[MIGA80_BOOT_JINGLE_SAMPLES + 32U];
     uint32_t clean, enter, leave;
+    unsigned int strokes[3] = {0};
     unsigned int tick, x, y, i;
     FILE *frames, *pcm, *palette;
     assert(argc == 2);
@@ -44,9 +45,25 @@ int main(int argc, char **argv)
             if (x >= 30U && x < 226U && y >= 10U && y < 53U) {
                 expected = miga80_boot_logo_pixels[(y - 10U) * 196U + x - 30U];
             }
+            if (x >= 152U && x < 170U && y >= 33U && y < 43U) {
+                /* The three 4x10 strokes only replace the original dash. */
+                expected = 0U;
+                for (i = 0U; i < 3U; ++i) {
+                    unsigned int left = 156U + i * 5U - (y - 33U) / 2U;
+                    if (x >= left && x < left + 4U) {
+                        expected = (uint8_t)(6U + i);
+                        ++strokes[i];
+                    }
+                }
+            }
             assert(image[16U + y * 256U + x] == expected);
         }
     }
+    for (i = 0U; i < 3U; ++i) { assert(strokes[i] == 40U); }
+    assert(miga80_intro_rgb(0U) == 0U);
+    assert(miga80_intro_rgb(6U) == 0xff384cU);
+    assert(miga80_intro_rgb(7U) == 0x38ed84U);
+    assert(miga80_intro_rgb(8U) == 0x448affU);
     miga80_intro_render(image + 16U, 14U);
     enter = checksum(image + 16U, MIGA80_INTRO_STRIP_BYTES);
     miga80_intro_render(image + 16U, 138U);
@@ -58,7 +75,7 @@ int main(int argc, char **argv)
             assert(image[i] == 0xa5U && image[sizeof(image) - 1U - i] == 0xa5U);
         }
         for (i = 0U; i < MIGA80_INTRO_STRIP_BYTES; ++i) {
-            assert(image[16U + i] < 6U);
+            assert(image[16U + i] < 9U);
             if (tick == 0U || tick >= 156U) { assert(image[16U + i] == 0U); }
         }
         assert(fwrite(image + 16U, 1U, MIGA80_INTRO_STRIP_BYTES, frames) == MIGA80_INTRO_STRIP_BYTES);

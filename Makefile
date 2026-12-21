@@ -1502,13 +1502,20 @@ MIGA80_RELEASE_DEMOS := $(sort $(wildcard assets/demo/*.lua))
 MIGA80_RELEASE_BASENAME := miga80-$(MIGA80_VERSION)
 MIGA80_RELEASE_ADF := release/$(MIGA80_RELEASE_BASENAME).adf
 MIGA80_RELEASE_MANIFEST := release/$(MIGA80_RELEASE_BASENAME).manifest.json
+MIGA80_BOOT_PREFIX := $(AMIGA_BUILD_DIR)/boot-screen.bin
+
+$(MIGA80_BOOT_PREFIX): src/demo/boot-screen.s Makefile
+	@mkdir -p $(dir $@)
+	$(MIGA80_TOOLCHAIN_PREFIX)/bin/vasmm68k_mot -quiet -m68000 -Fbin \
+		-I$(MIGA80_TOOLCHAIN_PREFIX)/m68k-amigaos/ndk-include -o $@ $<
+
 .PHONY: release release-fs-uae release-boot-fs-uae
 release: $(MIGA80_RELEASE_ADF) $(MIGA80_RELEASE_MANIFEST)
-$(MIGA80_RELEASE_ADF) $(MIGA80_RELEASE_MANIFEST) &: $(MIGA80_DEMO_PROGRAM) $(MIGA80_RELEASE_DEMOS) assets/demo \
+$(MIGA80_RELEASE_ADF) $(MIGA80_RELEASE_MANIFEST) &: $(MIGA80_DEMO_PROGRAM) $(MIGA80_BOOT_PREFIX) $(MIGA80_RELEASE_DEMOS) assets/demo \
         $(FONT4X8_GENERATED_BINARY) assets/demo/Startup-Browser $(MIGA80_DEMO_README) \
         LICENSE third_party/kalms-c2p/readme.txt third_party/ptplayer/LICENSE works/mods/93_10_12_A_SYNTH_1.mod scripts/build-miga80-release.py $(MIGA80_VERSION_FILE)
 	$(PYTHON) scripts/build-miga80-release.py $(MIGA80_DEMO_PROGRAM) \
-		$(FONT4X8_GENERATED_BINARY) $(MIGA80_RELEASE_ADF) $(MIGA80_VERSION)
+		$(FONT4X8_GENERATED_BINARY) $(MIGA80_RELEASE_ADF) $(MIGA80_VERSION) $(MIGA80_BOOT_PREFIX)
 
 release-fs-uae: $(MIGA80_RELEASE_ADF) $(MIGA80_RELEASE_MANIFEST)
 	MIGA80_FS_UAE_TIMEOUT_SECONDS=240 $(MIGA80_DEMO_ADF_TESTER) $< \

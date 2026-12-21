@@ -1,5 +1,6 @@
 miga80_intro_report=1
 pcm_checksum=5aee282e
+black_screen_handoff=pass
 centered_logo_glitch=pass
 clock_duration=pass
 double_buffer=pass

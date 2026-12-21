@@ -1,10 +1,27 @@
 # Boot logo and procedural jingle
 
+The release ADF opens a black, one-bit Intuition screen as soon as Kickstart
+executes the boot block. The ROM controls the preceding reset and disk detection
+colors. The position-independent prefix in `src/demo/boot-screen.s` hands off
+to the standard amitools DOS code, including its silent shell startup. If the
+temporary screen cannot open, the disk still boots. No code runs from the
+boot block after that handoff.
+
+The application opens its AGA screen with all 32 colors black via
+`SA_Colors32`, before Intuition can display the first frame. It then retires
+the named `MIGA80.Boot` screen after checking its ownership marker. Launches
+from an existing desktop work without a boot screen. On the PAL A1200
+Kickstart 3.0 test profile, the gray rectangle previously seen during screen
+creation is gone. The background stays black through program loading, audio
+preparation and the first double-buffer swap.
+
 Normal MIGA-80 startup presents `works/logo.png`, then opens the source view or
 `SYS:demos` selector. The intro is called once in startup, before any source or
 selector framebuffer is published. File loading, Ctrl+O, F5 and ESC returns never
-invoke it. The 196 x 43 logo keeps its native pixels and four original
-RGB colors. Its top-left position is (30, 106) on the 256 x 256 display, centered
+invoke it. The 196 x 43 lettering retains its original grayscale pixels.
+Three slanted red, green and blue strokes replace the hyphen at render time.
+A glint crosses each stroke in turn on the three jingle attacks.
+The logo starts at (30, 106) on the 256 x 256 display, centered
 to the nearest pixel on both axes. The image is encoded into the executable at
 build time; no PNG decoder or external image read is needed on the Amiga.
 Logo export and host previews require Pillow in the build Python environment.
@@ -58,7 +75,8 @@ find the three melody peaks at 440, 659 and 554 Hz. It exports
 `build/reports/intro/boot-intro.gif` and `boot-jingle.wav` from the same portable
 core used on target; the WAV uses the nominal sample rate.
 
-`gmake release-intro-fs-uae` uses a copy of the release disk. It checks two full
+`gmake release-intro-fs-uae` uses a copy of the release disk. It checks the
+boot screen handoff, all 32 initial color registers, two full
 intro runs, EClock duration, the CPU-generated PCM checksum against the host,
 active stereo Paula DMA, completion of both playback requests, repeated
 allocation without memory growth, ESC injected through input.device, the quit

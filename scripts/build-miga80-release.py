@@ -13,12 +13,13 @@ def sha256(path):
 
 
 def main():
-    if len(sys.argv) != 5:
+    if len(sys.argv) != 6:
         raise SystemExit(
-            "usage: build-miga80-release.py program font output.adf version"
+            "usage: build-miga80-release.py program font output.adf version boot-prefix"
         )
     program, font, output = map(pathlib.Path, sys.argv[1:4])
     version = sys.argv[4]
+    prefix = pathlib.Path(sys.argv[5]).read_bytes()
     if output.name != f"miga80-{version}.adf":
         raise SystemExit("Release ADF filename does not match its version")
     demos = sorted(pathlib.Path("assets/demo").glob("*.lua"))
@@ -48,6 +49,18 @@ def main():
         command += ["+", "write", str(source), destination]
     command += ["+", "boot", "install"]
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+    # Keep amitools' position-independent DOS startup, including SILENTSTART.
+    # Its first instruction follows the prefix's final label directly.
+    with tempfile.TemporaryDirectory() as work:
+        code = pathlib.Path(work) / "boot.bin"
+        subprocess.run(["xdftool", str(temporary), "boot", "read", str(code)], check=True)
+        boot = prefix + code.read_bytes()
+        if not prefix or len(prefix) % 2 or len(boot) > 1024 - 12:
+            raise SystemExit("Invalid boot code alignment or size")
+        code.write_bytes(boot)
+        subprocess.run(["xdftool", str(temporary), "boot", "write", str(code)], check=True)
+        if temporary.read_bytes()[12:12 + len(boot)] != boot:
+            raise SystemExit("Boot block verification failed")
     subprocess.run(["xdfscan", str(temporary)], check=True)
     # Validate packaged bytes, not only the OFS structure.
     with tempfile.TemporaryDirectory() as check_dir:
@@ -69,7 +82,8 @@ def main():
         "adf_sha256": sha256(temporary),
         "filesystem": "OFS",
         "volume": "MIGA80",
-        "startup": "centered glitch logo + procedural jingle, then SYS:demos file selector",
+        "startup": "black loading screen, RGB logo + procedural jingle, then SYS:demos file selector",
+        "boot_code_sha256": hashlib.sha256(boot).hexdigest(),
         "embedded_logo": {"source": "works/logo.png", "sha256": sha256(pathlib.Path("works/logo.png")),
                           "width": 196, "height": 43},
         "runtime_report": "RAM:MIGA80-BOOTED.TXT",

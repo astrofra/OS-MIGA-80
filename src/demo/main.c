@@ -3363,7 +3363,7 @@ static int write_intro_report(const char *path, int passed)
     written = write_text(output, "miga80_intro_report=1\n") &&
         write_text(output, "pcm_checksum=") && write_hex32(output, intro_sample.pcm_checksum) &&
         (passed ? write_text(output,
-            "\ncentered_logo_glitch=pass\nclock_duration=pass\ndouble_buffer=pass\n"
+            "\nblack_screen_handoff=pass\ncentered_logo_glitch=pass\nclock_duration=pass\ndouble_buffer=pass\n"
             "paula_dma_stereo=pass\npcm_completed=pass\nrepeat_no_growth=pass\n"
             "escape_input_device=pass\nquit_cleanup=pass\naudio_channels_released=pass\n"
             "source_palette_restore=pass\nhosted_cleanup=pass\nresult=pass\n") :
@@ -3373,8 +3373,26 @@ static int write_intro_report(const char *path, int passed)
     return Close(output) && written;
 }
 
+/* Only the release floppy opens this screen. The boot block marks its own
+ * screen with a self-pointer and leaves no data in the boot block in use. */
+static int close_boot_screen(void)
+{
+    struct Screen *boot = LockPubScreen((STRPTR)"MIGA80.Boot");
+    int owned;
+    if (boot == NULL) { return 0; }
+    owned = boot->UserData == (UBYTE *)boot;
+    UnlockPubScreen(NULL, boot);
+    if (!owned || !(PubScreenStatus(boot, PSNF_PRIVATE) & 1U)) { return 0; }
+    return CloseScreen(boot) != 0;
+}
+
 int main(int argc, char **argv)
 {
+    /* Supply both playfields' colors at creation. Intuition can display the
+     * screen before OpenScreenTagList returns, well before the first C2P. */
+    static ULONG black_palette[2U + 3U * DEMO_PALETTE_COLORS] = {
+        DEMO_PALETTE_COLORS << 16
+    };
     static struct TagItem video_control[] = {
         {VTAG_PF1_BASE_SET, 0U},
         {VTAG_PF2_BASE_SET, 16U},
@@ -3395,6 +3413,7 @@ int main(int argc, char **argv)
         {SA_Interleaved, FALSE},
         {SA_ColorMapEntries, DEMO_PALETTE_COLORS},
         {SA_FullPalette, TRUE},
+        {SA_Colors32, (ULONG)(APTR)black_palette},
         {SA_VideoControl, (ULONG)(APTR)video_control},
         {TAG_DONE, 0U}
     };
@@ -3439,6 +3458,7 @@ int main(int argc, char **argv)
     ULONG chip_revision;
     const char *failure = NULL;
     int success = 0;
+    int boot_closed = 0;
     int argument;
     int splash = !introtest && !browsertest && !cubetest && !selftest &&
         !graphicstest && !stoptest && !(argc > 3 && strcmp(argv[3], "AUTORUN") == 0);
@@ -3513,6 +3533,17 @@ int main(int argc, char **argv)
     if (screen == NULL) {
         failure = "open_source_screen";
         goto cleanup;
+    }
+    boot_closed = close_boot_screen();
+    if (introtest) {
+        ULONG i;
+        intro_failure = "black_screen_handoff";
+        if (!boot_closed) { goto cleanup; }
+        GetRGB32(screen->ViewPort.ColorMap, 0U, DEMO_PALETTE_COLORS, palette_readback);
+        for (i = 0U; i < DEMO_PALETTE_COLORS * 3U; ++i) {
+            if (palette_readback[i] != 0U) { intro_failure = "initial_palette"; goto cleanup; }
+        }
+        intro_failure = NULL;
     }
     if (!verify_palette_bases(screen->ViewPort.ColorMap)) {
         failure = "source_palette_bases";
@@ -3657,6 +3688,7 @@ cleanup:
         KeymapBase = NULL;
     }
     if (IntuitionBase != NULL) {
+        if (!boot_closed && screen == NULL) { (void)close_boot_screen(); }
         CloseLibrary((struct Library *)IntuitionBase);
         IntuitionBase = NULL;
     }
