@@ -200,8 +200,12 @@ The implementation has four bounded, host-buildable layers:
    A live `fix` multiplication reserves `D7` as the high half of the 64-bit
    `MULS.L` result, extracts the Q16.16 result with `MOVE.W` plus `SWAP`, and
    preserves `D7` once in the function prologue/epilogue.
-   A live `fix` division reserves `D6` for the divisor magnitude and `D7` for
-   the high dividend/remainder, then uses bounded `DIVUL.L` plus 64/32-bit
+   O1 lowers division by constant powers of two to shifts in both backends.
+   Signed right shifts include a correction for negative numerators so that
+   the quotient truncates toward zero. See the [cube measurements](MIGA-Lua-optimization-strategy.md#power-of-two-division-on-the-solid-cube).
+   A live `fix` division requiring the general sequence reserves `D6` for
+   the divisor magnitude and `D7` for the high dividend/remainder, then
+   uses bounded `DIVUL.L` plus 64/32-bit
    `DIVU.L` steps. O1 allocates ordinary values only in `D0-D4` for such a
    function and reserves `D5` only when a fixed quotient spills.
    Calls stage their three scalar arguments on the aligned stack before loading

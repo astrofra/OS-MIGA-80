@@ -280,6 +280,7 @@ static enum stop_reason execute_program(struct trace_buffer *trace,
                                         unsigned int *instruction_count,
                                         unsigned int *stack_bytes)
 {
+    unsigned long long model_cycles = 0;
     active_trace = trace;
     active_stack_entry = m68k_get_reg(NULL, M68K_REG_A7);
     active_stack_low = active_stack_entry;
@@ -288,6 +289,9 @@ static enum stop_reason execute_program(struct trace_buffer *trace,
         const uint32_t pc = m68k_get_reg(NULL, M68K_REG_PC);
 
         if (pc == RETURN_SENTINEL) {
+            if (getenv("MIGA68K_REPORT_CYCLES") != NULL) {
+                fprintf(stderr, "Musashi 68EC020 model cycles=%llu\n", model_cycles);
+            }
             finish_stack_measurement(stack_bytes);
             return STOP_RETURNED;
         }
@@ -329,7 +333,9 @@ static enum stop_reason execute_program(struct trace_buffer *trace,
             return STOP_BAD_PC;
         }
 
-        (void)m68k_execute(1000000);
+        /* The instruction hook ends each slice. Count the cycles Musashi
+         * charges for that instruction, excluding reset and host callbacks. */
+        model_cycles += (unsigned int)m68k_execute(1000000);
         ++*instruction_count;
         if (miga68k_memory_has_fault()) {
             finish_stack_measurement(stack_bytes);

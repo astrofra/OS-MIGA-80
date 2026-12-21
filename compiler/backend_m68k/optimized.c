@@ -1307,7 +1307,7 @@ static int emit_sub_immediate(FILE *output, uint32_t constant,
                        data_register_name(destination));
 }
 
-static unsigned int power_of_two_shift(uint32_t constant)
+unsigned int miga80_power_of_two_shift(uint32_t constant)
 {
     unsigned int shift = 0U;
 
@@ -1321,6 +1321,59 @@ static unsigned int power_of_two_shift(uint32_t constant)
     return shift;
 }
 
+/* Divide the raw Q16.16 numerator by 2^(log2(raw divisor) - 16).
+ * A negative exponent is an exact wrapping left shift. For a signed
+ * right shift, adding 2^n-1 to negative dividends gives truncation toward
+ * zero. The result is negated last, so INT32_MIN is safe as an input. */
+int miga80_plan_division_shift(const struct miga80_value_function *function,
+    const struct miga80_value_instruction *value, struct miga80_division_shift *shift)
+{
+    const struct miga80_value_instruction *divisor;
+    uint32_t magnitude;
+    unsigned int power, fraction;
+    int negative, is_signed;
+    if (value->opcode != MIGA80_VALUE_DIV && value->opcode != MIGA80_VALUE_DIV_U &&
+        value->opcode != MIGA80_VALUE_DIV_FIX) { return 0; }
+    divisor = &function->values[value->right];
+    if (divisor->opcode != MIGA80_VALUE_CONSTANT) { return 0; }
+    is_signed = value->opcode != MIGA80_VALUE_DIV_U;
+    negative = is_signed && (divisor->immediate >> 31);
+    magnitude = negative ? 0U - divisor->immediate : divisor->immediate;
+    power = miga80_power_of_two_shift(magnitude);
+    if (!power && magnitude != 1U) { return 0; }
+    fraction = value->opcode == MIGA80_VALUE_DIV_FIX ? 16U : 0U;
+    if (power == fraction) { return 0; } /* +/-1 folded in value IR. */
+    if (shift) {
+        shift->negate = negative;
+        shift->left = power < fraction;
+        shift->bits = shift->left ? fraction - power : power - fraction;
+        shift->bias = !shift->left && is_signed &&
+            !function->values[value->left].nonnegative_limit
+            ? (UINT32_C(1) << shift->bits) - 1U : 0U;
+    }
+    return 1;
+}
+
+static int emit_division_shift(FILE *output, const struct miga80_division_shift *shift,
+    int destination, int moved)
+{
+    const char *reg = data_register_name(destination);
+    const char *op = shift->left ? "lsl.l" : shift->bias ? "asr.l" : "lsr.l";
+    unsigned int remaining = shift->bits;
+    /* A preceding MOVE.L already established N. Register reuse did not. */
+    if (shift->bias &&
+        ((!moved && !output_line(output, "        tst.l   %s\n", reg)) ||
+         !output_line(output, "        bpl.s   1f\n") ||
+         !emit_add_immediate(output, shift->bias, destination) ||
+         !output_line(output, "1:\n"))) { return 0; }
+    while (remaining) {
+        unsigned int bits = remaining > 8U ? 8U : remaining;
+        if (!output_line(output, "        %-7s #%u,%s\n", op, bits, reg)) { return 0; }
+        remaining -= bits;
+    }
+    return !shift->negate || output_line(output, "        neg.l   %s\n", reg);
+}
+
 static int emit_multiply(FILE *output,
                          const struct miga80_value_function *function,
                          const struct allocation_plan *plan,
@@ -1331,7 +1384,7 @@ static int emit_multiply(FILE *output,
 
     if (operand->opcode == MIGA80_VALUE_CONSTANT) {
         const uint32_t constant = operand->immediate;
-        const unsigned int shift = power_of_two_shift(constant);
+        const unsigned int shift = miga80_power_of_two_shift(constant);
 
         if (constant == 2U) {
             return output_line(output, "        add.l   %s,%s\n",
@@ -1636,6 +1689,7 @@ static int emit_value(FILE *output,
                                 ? plan->registers[index]
                                 : MIGA80_SPILL_SCRATCH_REGISTER;
     unsigned int source = value->right;
+    struct miga80_division_shift shift;
     int emitted;
 
     if (miga80_value_is_call(value->opcode)) {
@@ -1705,6 +1759,12 @@ static int emit_value(FILE *output,
                store_spilled_result(output, plan, index, fix_destination);
     }
 
+    if (miga80_plan_division_shift(function, value, &shift)) {
+        return emit_move(output, function, plan, value->left, destination) &&
+            emit_division_shift(output, &shift, destination,
+                                plan->registers[value->left] != destination) &&
+            store_spilled_result(output, plan, index, destination);
+    }
     if (value->opcode == MIGA80_VALUE_DIV_FIX) {
         const int fix_destination =
             plan->registers[index] != MIGA80_NO_REGISTER
@@ -2346,7 +2406,8 @@ int miga80_prepare_m68k_o1_plan(
     }
     for (index = 0U; index < function->value_count; ++index) {
         if (function->values[index].live &&
-            function->values[index].opcode == MIGA80_VALUE_DIV_FIX) {
+            function->values[index].opcode == MIGA80_VALUE_DIV_FIX &&
+            !miga80_plan_division_shift(function, &function->values[index], NULL)) {
             register_count = MIGA80_FIX_DIV_REGISTER_COUNT;
             break;
         }
@@ -2383,6 +2444,7 @@ int miga80_prepare_m68k_o1_plan(
         for (index = 0U; index < function->value_count; ++index) {
             if (function->values[index].live &&
                 function->values[index].opcode == MIGA80_VALUE_DIV_FIX &&
+                !miga80_plan_division_shift(function, &function->values[index], NULL) &&
                 plan->registers[index] == MIGA80_NO_REGISTER) {
                 plan->saved_registers[MIGA80_FIX_DIV_LOW_SCRATCH_REGISTER] =
                     1;

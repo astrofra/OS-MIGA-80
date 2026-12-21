@@ -1209,6 +1209,61 @@ static int lower_block_values(const struct miga80_ir_function *source,
     return 1;
 }
 
+/* For "while i < N do ... i = i + 1 end", the header sees the initial
+ * value through N inclusive. Require the exact recurrence on the sole latch
+ * and a small constant bound so the signed increment cannot wrap. */
+static void bound_loop_counter(const struct miga80_ir_function *source,
+    struct miga80_value_function *result, unsigned int header, unsigned int phi)
+{
+    const struct miga80_value_basic_block *block = &result->blocks[header];
+    struct miga80_value_instruction *counter = &result->values[phi];
+    const struct miga80_value_instruction *test, *next;
+    uint32_t start, limit, step;
+    if (counter->type != MIGA80_TYPE_I32 || block->terminator != MIGA80_VALUE_BRANCH ||
+        !(source->block_loop_membership[block->successors[0]] & block_bit(header)) ||
+        (source->block_loop_membership[block->successors[1]] & block_bit(header))) {
+        return;
+    }
+    test = &result->values[block->condition];
+    next = &result->values[counter->right];
+    if (test->opcode == MIGA80_VALUE_LT_I32 && test->left == phi &&
+        next->opcode == MIGA80_VALUE_ADD && next->left == phi &&
+        is_constant(result, next->right, &step) && step == 1U &&
+        is_constant(result, test->right, &limit) && limit < UINT16_MAX &&
+        is_constant(result, counter->left, &start) && start <= limit) {
+        counter->nonnegative_limit = (uint16_t)(limit + 1U);
+    }
+}
+
+/* Preserve a compact bound for expressions derived from small counters.
+ * The largest product of two representable maxima fits in uint32_t.
+ * Drop the proof whenever a result no longer fits the limit field. */
+static void propagate_small_bounds(struct miga80_value_function *function)
+{
+    unsigned int i;
+    for (i = 0; i < function->value_count; ++i) {
+        struct miga80_value_instruction *v = &function->values[i];
+        uint32_t a, b, maximum;
+        if (!v->live || v->type != MIGA80_TYPE_I32) { continue; }
+        if (v->opcode == MIGA80_VALUE_CONSTANT) {
+            maximum = v->immediate;
+        } else if (v->opcode == MIGA80_VALUE_ADD || v->opcode == MIGA80_VALUE_MUL ||
+                   v->opcode == MIGA80_VALUE_DIV) {
+            a = function->values[v->left].nonnegative_limit;
+            b = function->values[v->right].nonnegative_limit;
+            if (!a || !b) { continue; }
+            if (v->opcode == MIGA80_VALUE_ADD) { maximum = (a - 1U) + (b - 1U); }
+            else if (v->opcode == MIGA80_VALUE_MUL) { maximum = (a - 1U) * (b - 1U); }
+            else {
+                uint32_t divisor;
+                if (!is_constant(function, v->right, &divisor) || !divisor) { continue; }
+                maximum = (a - 1U) / divisor;
+            }
+        } else { continue; }
+        if (maximum < UINT16_MAX) { v->nonnegative_limit = (uint16_t)(maximum + 1U); }
+    }
+}
+
 static int finalize_loop_phis(
     const struct miga80_ir_function *source,
     struct miga80_value_function *result,
@@ -1235,6 +1290,7 @@ static int finalize_loop_phis(
                             "loop local is not initialized at the latch");
             }
             result->values[phi].right = value;
+            bound_loop_counter(source, result, header, phi);
         }
     }
     return 1;
@@ -1436,6 +1492,7 @@ int miga80_build_value_ir(const struct miga80_ir_function *source,
     success = remove_trivial_loop_phis(result, diagnostic) &&
               build_block_layout_order(source, result, diagnostic) &&
               mark_live_values(result, diagnostic);
+    if (success) { propagate_small_bounds(result); }
 
 done:
     free(state);

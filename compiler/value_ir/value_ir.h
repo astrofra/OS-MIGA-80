@@ -134,7 +134,8 @@ struct miga80_value_instruction {
     unsigned int line;
     unsigned int column;
     unsigned int use_count;
-    int live;
+    uint16_t live;
+    uint16_t nonnegative_limit; /* Proved 0 <= i32 < limit. Zero means unknown. */
 };
 
 enum miga80_value_terminator {

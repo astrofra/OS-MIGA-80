@@ -1406,7 +1406,12 @@ exclusive-graphics-test-adf-fs-uae: $(EXCLUSIVE_GRAPHICS_TEST_ADF) \
 runtime-compare:
 	./scripts/compare-c-runtimes.sh
 
-check: solid-cube-test triangle-asm-test intro-test c2p4-asm-test animation-test drawing-test runtime-guards-test miga68k-test compiler-abi-test compiler-test compiler-execute-test \
+.PHONY: compiler-shift-test
+compiler-shift-test: $(COMPILER_ENCODER_TEST_PROGRAM) $(MIGA80C_PROGRAM) $(MIGA68K_TEST_PROGRAM)
+	$(PYTHON) scripts/test-compiler-shifts.py $(COMPILER_ENCODER_TEST_PROGRAM) $(MIGA80C_PROGRAM) \
+		$(MIGA68K_TEST_PROGRAM) $(TARGET_AS) $(TARGET_OBJCOPY) $(HOST_BUILD_DIR)/compiler-shifts
+
+check: compiler-shift-test solid-cube-test triangle-asm-test intro-test c2p4-asm-test animation-test drawing-test runtime-guards-test miga68k-test compiler-abi-test compiler-test compiler-execute-test \
 	compiler-spill-test compiler-amiga-test c2p-test \
 	c2p4-test graphics-reference-test aga-reference-test \
 	graphics-report-test chipram-report-test exclusive-graphics-report-test \

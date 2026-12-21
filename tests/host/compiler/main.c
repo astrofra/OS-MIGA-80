@@ -349,9 +349,12 @@ static int test_signed_division_and_fault_liveness(void)
         fread(assembly_text, 1U, sizeof(assembly_text) - 1U, assembly);
     assembly_text[assembly_size] = '\0';
     if (ferror(assembly) ||
-        strstr(assembly_text, "divs.l  #0x00000002") == NULL ||
+        strstr(assembly_text, "divs.l") != NULL ||
+        strstr(assembly_text, "bpl.s") == NULL ||
+        strstr(assembly_text, "addq.l  #1,%d0") == NULL ||
+        strstr(assembly_text, "asr.l   #1,%d0") == NULL ||
         strstr(assembly_text, "fault_divzero") != NULL ||
-        strstr(assembly_text, "tst.l") != NULL) {
+        strstr(assembly_text, "tst.l   %d0") == NULL) {
         emitted = 0;
     }
     closed = fclose(assembly);
@@ -440,7 +443,8 @@ static int test_narrow_integer_types(void)
     if (ferror(assembly) || strstr(assembly_text, "extb.l") == NULL ||
         strstr(assembly_text, "and.l   #0xff") == NULL ||
         strstr(assembly_text, "divu.l") == NULL ||
-        strstr(assembly_text, "divs.l") == NULL ||
+        strstr(assembly_text, "asr.l   #1") == NULL ||
+        strstr(assembly_text, "neg.l") == NULL ||
         strstr(assembly_text, "shi") == NULL) {
         emitted = 0;
     }
@@ -745,7 +749,7 @@ static int test_fixed_division(void)
     assembly_text[assembly_size] = '\0';
     if (ferror(assembly) ||
         strstr(assembly_text, "divul.l %d6,%d7:%d") == NULL ||
-        strstr(assembly_text, "move.l  #0x00008000,%d6") == NULL ||
+        strstr(assembly_text, "lsl.l   #1") == NULL ||
         strstr(assembly_text, "%d6/%d7,-(%a7)") == NULL ||
         strstr(assembly_text, "(%a7)+,%d6/%d7") == NULL) {
         emitted = 0;

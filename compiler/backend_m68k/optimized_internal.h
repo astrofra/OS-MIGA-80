@@ -18,6 +18,16 @@ struct allocation_plan {
     int guarded;
 };
 
+struct miga80_division_shift {
+    unsigned int bits;
+    uint32_t bias;
+    int left, negate;
+};
+
+unsigned int miga80_power_of_two_shift(uint32_t constant);
+int miga80_plan_division_shift(const struct miga80_value_function *function,
+    const struct miga80_value_instruction *value, struct miga80_division_shift *shift);
+
 int miga80_prepare_m68k_o1_plan(
     const struct miga80_value_function *function,
     struct allocation_plan **result,

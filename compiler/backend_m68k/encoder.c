@@ -600,20 +600,6 @@ static int o1_store_spilled_result(struct encoder *encoder,
                                  o1_spill_offset(plan, index)));
 }
 
-static unsigned int o1_power_of_two_shift(uint32_t constant)
-{
-    unsigned int shift = 0U;
-
-    if (constant == 0U || (constant & (constant - 1U)) != 0U) {
-        return 0U;
-    }
-    while (constant > 1U) {
-        constant >>= 1;
-        ++shift;
-    }
-    return shift;
-}
-
 static int o1_emit_add_immediate(struct encoder *encoder,
                                  uint32_t constant, int destination)
 {
@@ -827,6 +813,25 @@ static int o1_math_fault(struct encoder *encoder,
         emit_u16(encoder, 0x2055U) && emit_u16(encoder, 0x4ed0U);
 }
 
+static int o1_emit_division_shift(struct encoder *encoder,
+    const struct miga80_division_shift *shift, int destination, int moved)
+{
+    const unsigned int reg = (unsigned int)destination;
+    const unsigned int op = shift->left ? 0xe188U : shift->bias ? 0xe080U : 0xe088U;
+    unsigned int remaining = shift->bits;
+    if (shift->bias &&
+        ((!moved && !emit_u16(encoder, (uint16_t)(0x4a80U | reg))) ||
+         /* BPL.S over ADDQ.L (one word) or ADDI.L (three words). */
+         !emit_u16(encoder, shift->bias <= 8U ? 0x6a02U : 0x6a06U) ||
+         !o1_emit_add_immediate(encoder, shift->bias, destination))) { return 0; }
+    while (remaining) {
+        unsigned int bits = remaining > 8U ? 8U : remaining;
+        if (!emit_u16(encoder, (uint16_t)(op | ((bits & 7U) << 9) | reg))) { return 0; }
+        remaining -= bits;
+    }
+    return !shift->negate || emit_u16(encoder, (uint16_t)(0x4480U | reg));
+}
+
 static int o1_emit_divisor(struct encoder *encoder,
     const struct miga80_value_function *function, const struct allocation_plan *plan,
     unsigned int source, uint16_t extension)
@@ -853,6 +858,7 @@ static int o1_emit_value(struct encoder *encoder,
                                 ? plan->registers[index]
                                 : 7;
     unsigned int source = value->right;
+    struct miga80_division_shift shift;
     int emitted;
 
     if (miga80_value_is_call(value->opcode)) {
@@ -923,6 +929,12 @@ static int o1_emit_value(struct encoder *encoder,
             o1_emit_add_immediate(encoder, 0xffffU, destination) &&
             emit_u16(encoder, (uint16_t)(0x4840U | destination)) &&
             emit_u16(encoder, (uint16_t)(0x48c0U | destination)) &&
+            o1_store_spilled_result(encoder, plan, index, destination);
+    }
+    if (miga80_plan_division_shift(function, value, &shift)) {
+        return o1_emit_move(encoder, function, plan, value->left, destination) &&
+            o1_emit_division_shift(encoder, &shift, destination,
+                                   plan->registers[value->left] != destination) &&
             o1_store_spilled_result(encoder, plan, index, destination);
     }
     if (value->opcode == MIGA80_VALUE_DIV_FIX) {
@@ -1013,7 +1025,7 @@ static int o1_emit_value(struct encoder *encoder,
             &function->values[source];
         const unsigned int shift =
             operand->opcode == MIGA80_VALUE_CONSTANT
-                ? o1_power_of_two_shift(operand->immediate)
+                ? miga80_power_of_two_shift(operand->immediate)
                 : 0U;
 
         if (operand->opcode == MIGA80_VALUE_CONSTANT &&

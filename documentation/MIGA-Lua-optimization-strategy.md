@@ -125,8 +125,23 @@ minimum. The optimizer removes `/ 1`, turns signed `/ -1` into wrapping negation
 and folds constant divisions. A division with a dynamic divisor remains a
 liveness root even if its result is overwritten because its zero-divisor fault
 is observable. A proven nonzero constant divisor needs no guard and a dead such
-division may be removed. Replacing other constant divisors, including powers of
-two, remains future measured strength-reduction work.
+division may be removed.
+
+Both O1 backends replace division by a constant power of two with shifts.
+For unsigned or provably nonnegative numerators, `i / 4` becomes a single
+`LSR.L #2`. For signed values of unknown sign, the code adds 3 only when
+the numerator is negative, then uses `ASR.L #2`. This preserves truncation
+toward zero, including `-3 / 4 == 0`. A negative divisor negates the result.
+Counts above eight use consecutive immediate shifts. Divisors such as 6
+and 9 still use the hardware divide.
+
+The value IR records an exclusive upper bound for small nonnegative `i32`
+values. It recognizes a constant start, an `i < N` header and a single
+`i = i + 1` recurrence on the latch. The bound includes the final header
+visit at `i == N`. Addition, multiplication and division by a positive
+constant preserve a proof only if the resulting bound fits in 16 bits.
+This covers `v + v / 2` in the cube. A potentially wrapping product falls
+back to signed rounding.
 
 `fix` uses one signed Q16.16 data value. Constant folding multiplies unsigned
 magnitudes in C99 and explicitly applies the specified negative-infinity
@@ -136,7 +151,10 @@ selection uses 68020 `MULS.L` for the exact 64-bit product, followed by
 negation, and signed comparisons reuse the ordinary 32-bit instructions.
 Fixed-point division folds the exact magnitude expression
 `(|a| * 65536) / |b|`, reapplies the sign for truncation toward zero, and
-keeps the low 32 bits. Native selection uses a 32-bit `DIVUL.L` remainder step
+keeps the low 32 bits. For a constant power of two, O1 subtracts 16 from
+the exponent of the raw divisor magnitude. A positive exponent uses signed
+right-shift rounding and a negative one uses a wrapping left shift, so
+`x / 0.5` becomes `LSL.L #1`. The general path uses a 32-bit `DIVUL.L` remainder step
 followed by one non-overflowing 64/32-bit `DIVU.L`; this defines wrapping even
 when the mathematical quotient exceeds 32 bits. `/ 1.0` is removed and
 `/ -1.0` becomes wrapping negation.
@@ -164,7 +182,8 @@ Only a function containing a live fixed-point multiplication takes a different
 bounded route: values are allocated in `D0-D5`, `D7` is the preserved high
 product register, and `D6` is retained as a low-product scratch only if that
 particular result spills. This keeps the fixed-point requirement out of every
-integer-only function. A live fixed-point division instead allocates values in
+integer-only function. A live fixed-point division that needs the general
+divide sequence allocates values in
 `D0-D4`, preserves `D6` for the divisor magnitude and `D7` for the high
 dividend/remainder, and uses preserved `D5` only when its result spills.
 
@@ -262,7 +281,7 @@ maximum callee stack bytes:
 | `while`, loop-carried values, nested `if`, copy cycle | 308 / 313 / 48 | 188 / 164 / 28 |
 | multiple `break`/`continue` sites and binary funnels | 356 / 69-684 / 32 | 288 / 39-352 / 32 |
 | signed `/` and `/=`, including controlled faults | 108 / 16-28 / 28 | 44 / 7-11 / 0 |
-| `i8`/`u8`/`i16`/`u16`, signed/unsigned division and wrapping | 472 / 43-110 / 44 | 220 / 15-34 / 20 |
+| `i8`/`u8`/`i16`/`u16`, signed/unsigned division and wrapping | 472 / 43-110 / 44 | 220 / 15-37 / 20 |
 | immutable string/symbol pool, equality, and CFG joins | 196 / 46-47 / 28 | 136 / 23-24 / 16 |
 | signed Q16.16 multiplication, comparison, wrapping, and CFG join | 196 / 57-58 / 28 | 104 / 25-26 / 16 |
 | signed Q16.16 `/` and `/=`, wrapping quotient, controlled faults | 300 / 16-101 / 28 | 164 / 10-55 / 8-16 |
@@ -334,3 +353,47 @@ On the explicit-conversion corpus, O1 reduces the image from 208 to 112 bytes.
 Its normal paths fall from 40-50 to 22-26 instructions and its range-fault
 paths from 15 to 11; both preserve the exact source location. O1 uses 16
 callee stack bytes, versus 28-32 at O0.
+
+### Power-of-two division on the solid cube
+
+The Lua source and value IR keep the division. Instruction selection makes
+the substitution at O1. For example, compile this function with `-O0 -S`
+and `-O1 -S` to compare the native divide with the signed shift sequence.
+
+```lua
+function q(x:i32):i32 return x/2 end
+```
+
+In the direct O1 image, including `RTS`, this function occupies 12 bytes in
+both versions. With either 3 or -3 as input, Musashi charges 98 model cycles
+in 0.4.3 and 25 in 0.4.4. A larger bias can cost space. Changing the divisor
+to 16 grows the image from 12 to 16 bytes and costs 28 model cycles in 0.4.4.
+
+Version 0.4.4 replaces five divisions by 2 and two by 4 in
+[`cube-solid.lua`](../assets/demo/cube-solid.lua). On the fixed trace of
+250 poses, six faces per pose and 589 visible faces yield
+`250 × 6 × 4 + 589 × 4 × 3 = 13,068` executed shifts in place of
+`DIVS.L`. The two Q16.16 projections per vertex still divide by the
+variable `z + 6.0`.
+
+| Guarded direct O1, same 250 poses | 0.4.3 | 0.4.4 |
+| --- | ---: | ---: |
+| Generated bytes, excluding the test stub | 1,964 | 1,920 |
+| Instructions, including the stub | 850,030 | 850,030 |
+| Musashi 68EC020 model cycles, including the stub | 7,781,881 | 6,700,237 |
+| Drawing trace checksum | `8c1dda62` | `8c1dda62` |
+
+The model saves about 4,327 cycles per pose. It excludes host callbacks,
+chipset contention, rasterization, audio and presentation. All 16,384,000
+pixel indices matched across the two runs. See the [complete demo timings](MIGA-80-solid-cube.md#mesure-planar-avec-le-mod)
+for the effect on frame rate.
+
+Run the arithmetic tests and the guarded trace with the same runner for
+both binaries. Setting `MIGA68K_REPORT_CYCLES` prints the model total to
+standard error on successful return.
+
+```sh
+gmake compiler-shift-test solid-cube-test
+MIGA68K_REPORT_CYCLES=1 build/host/miga68k-test/miga68k-test \
+  --pset-case build/host/solid-cube/cube2-direct.bin cube 0 0 0 0x8c1dda62 0
+```
