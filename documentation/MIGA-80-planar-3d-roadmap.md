@@ -309,6 +309,15 @@ useful overlap comes from starting DMA and continuing independent CPU work.
 Keep that work in the drawing owner so an interrupted Lua worker never owns
 a live blit.
 
+The [paired Orbys experiment](MIGA-80-orbys.md#comparaison-avec-et-sans-fast-ram)
+also found time between the buffer request and the two Intuition replies.
+Starting the next 64 projections in that interval raised the stock PAL
+emulator result from 12.32 to 16.40 frames/s. The drawing owner still
+finishes every blit before requesting the swap. For indexed 3D, test
+transforming vertices into a scratch buffer during that same interval.
+Do not let the next raster pass touch either bitmap until both replies arrive.
+Keep this schedule opt-in while evaluating its effect on `time()` and music cues.
+
 At Standard rate, aim to display frame N at VBlank 0 and frame N+1 at
 VBlank 2. VBlank 1 is a checkpoint for unfinished geometry, raster work
 and audio service. Start preparing the hidden bitmap as soon as it is safe.

@@ -29,6 +29,15 @@ queues 64 calls to `spr()` and keeps the background on PLANAR.
 The [Orbys measurements](documentation/MIGA-80-orbys.md) compare PLANAR
 and PIXEL lines, generated 68020 code and masked four-plane blits.
 
+`gmake a1200-compare` boots a separate benchmark disk on a stock PAL A1200
+and on the same emulated machine with 4 MiB of Fast RAM. Both have 2 MiB
+of Chip RAM. To compare the two Orbys schedules and verify the resulting
+pixels, run `gmake a1200-compare A1200_SCENES="orbys overlap graphics"`.
+To try the experiment directly, `gmake orbys-overlap-adf` builds an autoboot
+disk at `build/benchmark/a1200/orbys-overlap.adf`.
+See the [paired tests](documentation/MIGA-80-orbys.md#comparaison-avec-et-sans-fast-ram)
+for the counters, configuration and limitations.
+
 The [solid cube demos](documentation/MIGA-80-solid-cube.md) use flat face lighting
 and play the supplied ProTracker module through Paula and CIA interrupts.
 On PLANAR, the CPU resolves visible color transitions and the blitter fills
