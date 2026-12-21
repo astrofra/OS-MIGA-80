@@ -72,7 +72,15 @@ int main(int argc,char **argv)
     static struct miga80_ir_function ir;
     static struct miga80_value_function value;
     struct miga80_diagnostic diagnostic;
-    struct miga80_ir_runtime runtime={&surface,pset,layer,line,clear,flip,time_now, NULL, NULL, NULL, NULL, NULL};
+    struct miga80_ir_runtime runtime = {
+        .context = &surface,
+        .pset = pset,
+        .layer = layer,
+        .line = line,
+        .cls = clear,
+        .flip = flip,
+        .time = time_now
+    };
     char source[4097],path[1024];
     uint8_t code[8192];
     size_t n,size,bound=0;
