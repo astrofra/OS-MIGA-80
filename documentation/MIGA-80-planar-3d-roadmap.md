@@ -1,6 +1,6 @@
 # Planar 3D on a stock Amiga 1200
 
-**Engineering roadmap · 2026-12-21 · baseline 0.4.1 (`f09ce25`) · updated for 0.4.3**
+**Engineering roadmap · 2026-12-21 · baseline 0.4.1 (`f09ce25`) · updated for 0.4.4**
 
 Build one indexed, flat-lit cube that reaches **25 distinct frames per second**
 with the MOD playing on a PAL 68EC020, 2 MiB of Chip RAM and no Fast RAM.
@@ -186,7 +186,7 @@ preserve mixed and persistent artwork and avoid expensive unions on sparse scene
 The original [Lua program](../assets/demo/cube-solid.lua) ran under FS-UAE
 3.2.35 at accuracy 1, PAL A1200, Kickstart 3.0, 2 MiB Chip RAM, no Fast RAM.
 Each row uses the final replay of the SOLIDTEST harness. The control
-reruns the packaged 0.4.2 ADF. The middle three rows are development builds.
+reruns the packaged 0.4.2 ADF. The three unversioned rows are development builds.
 Two separate boots of the 0.4.3 ADF with `gmake solid-cube-fs-uae` produced
 identical final reports.
 
@@ -197,15 +197,21 @@ identical final reports.
 | Write left and right edges directly over the visible height | 111 | 10.061 | 11.03 |
 | Merge visible runs during submission | 114 | 10.041 | 11.35 |
 | 0.4.3, shortcut empty rows and same-ink extensions | 121 | 10.021 | 12.07 |
+| 0.4.4, same renderer with O1 division shifts, two runs | 123 | 10.041 | 12.25 |
 
-This run gained **33.2% in frame rate**. After 504 ticks, `music_position()`
+The [O1 compiler change](MIGA-Lua-optimization-strategy.md#power-of-two-division-on-the-solid-cube)
+saved roughly 4,327 model cycles per pose on the fixed trace. The complete
+demo gained about 1.5% in FS-UAE compared with 0.4.3. The final run still
+spent 46.17 ms per frame on the hidden bitmap.
+
+The 0.4.3 run gained **33.2% in frame rate** over 0.4.2. After 504 ticks, `music_position()`
 returned 84 (order 1, row 20) and all four Paula channels had been active.
 All 121 frames used the direct fill path, with zero masked draws, PF2
 copies or C2P conversions. The clock
 starts on the first confirmed presentation. Lua samples the animation by
 elapsed time, so this run visits different poses from the fixed 25 Hz trace.
 
-The target report in `build/reports/SOLIDTEST-fs-uae.txt` counts 326,430
+The 0.4.3 target report in `build/reports/SOLIDTEST-fs-uae.txt` counts 326,430
 union rectangle words and 588,115 individual rectangle words for the same
 121 poses. Multiplying by 16 and 30 bytes respectively gives **42.15 vs
 142.40 KiB per frame**. These figures model blitter transfers from the actual

@@ -35,6 +35,11 @@ the visible colors and the blitter fills each plane once. See the
 [batch rules](../documentation/MIGA-80-drawing-primitives.md#planar-triangle-batches)
 and [timings with the MOD](../documentation/MIGA-80-planar-3d-roadmap.md#timed-cube-with-music).
 
+In 0.4.4 the O1 compiler uses [exact shifts for division by constant powers of two](../documentation/MIGA-Lua-optimization-strategy.md#power-of-two-division-on-the-solid-cube).
+Lua programs keep their usual `/` and `/=` syntax and signed quotients
+still truncate toward zero. The solid cube reached 12.25 frames/s in
+FS-UAE with music. The 64 balls in Orbys stayed near 12.35 frames/s.
+
 Click to select and double-click to load. F5 runs the displayed source.
 While a compiled program runs, MIGA-80 hides the pointer and ignores mouse
 clicks. The pointer returns on completion, ESC or a controlled runtime fault.

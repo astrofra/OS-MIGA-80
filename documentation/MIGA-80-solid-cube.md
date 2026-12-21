@@ -33,7 +33,7 @@ Les sources restent dans les limites de la vue actuelle : 30 lignes, au plus
 64 colonnes et moins de 4 Kio. Le compilateur accepte maintenant 24 variables
 locales ; ce sample en utilise 20, avec 262 nœuds AST et 80 statements.
 Les limites sont maintenant de 512 nœuds, 128 statements et 64 blocs.
-Le code natif occupe 1 884 octets, ou 1 964 avec budget, pour une borne de
+En 0.4.4, le code natif occupe 1 840 octets, ou 1 920 avec budget, pour une borne de
 pile de 1 176 octets sur les 4 Kio réservés.
 
 ## Primitive `tri`
@@ -115,8 +115,8 @@ Les mesures sur Amiga physique restent à confirmer.
 ### Mesure PLANAR avec le MOD
 
 Le même programme Lua passe de **9,06 à 12,07 images/s** entre les ADF
-0.4.2 et 0.4.3, soit un gain de 33,2 % sur ces deux essais. Le dernier
-passage affiche 121 images en 10,021 s, avec les quatre canaux Paula actifs
+0.4.2 et 0.4.3, soit un gain de 33,2 % sur ces deux essais. La version
+0.4.3 affiche 121 images en 10,021 s, avec les quatre canaux Paula actifs
 et aucune copie de PF2.
 
 La trace fixe de 250 poses donne 146,42 Kio de transferts du blitter par
@@ -124,10 +124,17 @@ image avec les masques et 43,38 Kio avec le XOR, hors effacement et écritures
 du CPU. La démo chronométrée choisit ses poses en fonction du temps écoulé.
 Sur ces 121 poses, les mêmes calculs donnent 142,40 et 42,15 Kio par image.
 
-Le rendu prend en moyenne 46,23 ms, dont 27,54 ms pour préparer les lignes
+En 0.4.3, le rendu prend en moyenne 46,23 ms, dont 27,54 ms pour préparer les lignes
 en parallèle de l'effacement, 7,30 ms pour écrire les transitions et
 11,39 ms pour remplir les quatre plans. La géométrie Lua et la présentation
 s'ajoutent à ce temps. Voir le [détail des mesures](MIGA-80-planar-3d-roadmap.md#timed-cube-with-music).
+
+En 0.4.4, deux démarrages donnent chacun **123 images en 10,041 s**,
+soit **12,25 images/s** avec le MOD. Le compilateur remplace les sept
+divisions entières par 2 et 4 par des décalages. Les deux projections
+par sommet gardent leur division par `z + 6.0`. Sur les 250 poses fixes,
+les [13 068 divisions remplacées](MIGA-Lua-optimization-strategy.md#power-of-two-division-on-the-solid-cube)
+laissent les 16 384 000 pixels inchangés.
 
 ### Mesure FS-UAE avant ajout de la musique
 

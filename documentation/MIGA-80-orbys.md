@@ -44,7 +44,7 @@ l’avant. Les masques préservent les billes déjà tracées dans les coins
 transparents. Voir [l’API des sprites](MIGA-80-drawing-primitives.md#sprite-sheet-and-object-list).
 
 Le programme utilise 510 des 512 nœuds de syntaxe, 127 des 128 instructions
-source et 62 des 64 blocs de contrôle. Le code 68020 occupe 3 804 des
+source et 62 des 64 blocs de contrôle. En 0.4.4, le code 68020 occupe 3 780 des
 4 096 octets, avec une pile estimée à 1 184 octets. Les limites du
 compilateur sont inchangées.
 
@@ -69,6 +69,9 @@ reste à faire.
 | Séquence des 64 billes seule en 0.4.1 | 278 | 22,44 s | 12,35 |
 | Démo complète 0.4.2, copie de PF2 à la demande | 493 | 60,72 s | 8,12 |
 | Séquence des 64 billes seule en 0.4.2 | 277 | 22,38 s | 12,33 |
+| Séquence des 64 billes seule en 0.4.3 | 279 | 22,52 s | 12,35 |
+| Séquence des 64 billes seule en 0.4.4, premier essai | 279 | 22,54 s | 12,34 |
+| Séquence des 64 billes seule en 0.4.4, second essai | 279 | 22,52 s | 12,35 |
 
 Pour la séquence seule, le rapport mesure les intervalles entre le
 premier et le dernier affichage, y compris le
@@ -77,6 +80,12 @@ passage à la palette arc-en-ciel. En 0.4.0, la séquence atteint 12,33 et
 L’essai en 0.4.2 compte 17 728 objets et aucune
 conversion chunky pendant ces images. Les quatre voies Paula sont actives.
 La préparation du premier sprite précède la première image chronométrée.
+
+En 0.4.4, le compilateur prouve que le compteur des billes reste positif ou
+nul. Chaque bille utilise quatre `LSR.L` pour les divisions par 4 et 16.
+Les 256 divisions ainsi évitées par image ne changent pas la cadence
+mesurée. Les deux essais comptent chacun 17 856 billes et aucune conversion
+chunky pendant cette séquence.
 
 Sur la minute complète en 0.4.2, `pf2_copies=2` et `pf2_discards=164`.
 Chaque effacement qui remplace une copie économise 32 Kio de lecture et
