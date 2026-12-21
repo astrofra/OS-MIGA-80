@@ -16,13 +16,16 @@ ESC or a left click skips the intro; CTRL-Q exits.
 - `cube-solid.lua`: two-axis cube with lit solid faces, direct blitter fill, ten seconds.
 - `cube-solid-chunky.lua`: the same solid cube with ASM spans and Kalms C2P.
 - `color-responses.lua` shows palette and dithering variations.
+- `cornell.lua` runs the [Cornell Box and After Hours](../documentation/MIGA-80-planar-3d-roadmap.md#two-scene-demo)
+  in one 40-second program. The room uses fixed colors. The second scene
+  uses a moving lamp to light a rocking cube.
 - `orbys.lua` is a one-minute Lua adaptation of selected effects from
   [Orbys by POD](https://www.pouet.net/prod.php?which=66974). It generates a
   sphere on the sprite sheet, then draws a 4 × 4 × 4 grid with masked blits.
   See [the sprite API](../documentation/MIGA-80-drawing-primitives.md#sprite-sheet-and-object-list)
   and [the measurements](../documentation/MIGA-80-orbys.md).
 
-Orbys and both solid cubes play `SYS:mods/93_10_12_A_SYNTH_1.mod` through the CIA-timed
+Cornell, Orbys and both solid cubes play `SYS:mods/93_10_12_A_SYNTH_1.mod` through the CIA-timed
 ptplayer replayer. Playback stops on completion or ESC. See the
 [Lua music API](../documentation/MIGA-80-mod-playback.md).
 
@@ -39,6 +42,11 @@ In 0.4.4 the O1 compiler uses [exact shifts for division by constant powers of t
 Lua programs keep their usual `/` and `/=` syntax and signed quotients
 still truncate toward zero. The solid cube reached 12.25 frames/s in
 FS-UAE with music. The 64 balls in Orbys stayed near 12.35 frames/s.
+
+In 0.5.0, `draw3()` transforms indexed meshes in CPU memory. Consecutive
+flat meshes after a zero clear can share one four-plane fill. `flip3()`
+starts the next set of geometry calculations while the screen change is
+pending. The original `flip()` remains synchronous.
 
 Click to select and double-click to load. F5 runs the displayed source.
 While a compiled program runs, MIGA-80 hides the pointer and ignores mouse
@@ -66,6 +74,7 @@ gmake release
 gmake release-intro-fs-uae
 gmake release-fs-uae
 gmake orbys-fs-uae
+gmake cornell-fs-uae
 gmake solid-cube-fs-uae solid-cube-chunky-fs-uae
 ```
 
