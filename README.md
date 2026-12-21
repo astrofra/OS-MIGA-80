@@ -33,6 +33,10 @@ The [solid cube demos](documentation/MIGA-80-solid-cube.md) add flat face lighti
 direct blitter area fill and a chunky ASM span filler. Both now play the supplied
 ProTracker module through Paula and CIA interrupts; see the [Lua music API](documentation/MIGA-80-mod-playback.md).
 
+The [planar 3D roadmap](documentation/MIGA-80-planar-3d-roadmap.md) measures
+the current cube's memory traffic and proposes an indexed mesh API, flat
+materials and a CPU/blitter schedule for a stock PAL A1200.
+
 The first hosted AmigaOS bootstrap can be built and tested from macOS with:
 
 ```sh

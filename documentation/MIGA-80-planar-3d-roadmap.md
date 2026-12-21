@@ -1,0 +1,293 @@
+# Planar 3D on a stock Amiga 1200
+
+**Engineering roadmap · 2026-12-21 · based on MIGA-80 0.4.1 (`f09ce25`)**
+
+Build one indexed, flat-lit cube that reaches **25 distinct frames per second**
+with the MOD playing on a PAL 68EC020, 2 MiB of Chip RAM and no Fast RAM.
+Keep the Lua call small. Let the native renderer see a complete mesh, the
+target buffer and the next display deadline together. Start with the existing
+four-plane `PLANAR` layer. Keep `PIXEL` and `OBJECTS` available for overlays.
+
+The first change to test is removing a redundant copy. The most promising
+raster experiment is to resolve visible color spans on the CPU and fill each
+plane once with the blitter. Both ideas can be tested before an OS takeover
+or a compiler change. The 3D API below is a proposal.
+
+## What a 256 × 256 frame costs
+
+One plane is 32 bytes × 256 rows = 8 KiB. PF2 occupies 32 KiB. The current
+[animation buffers](../src/demo/animation.c) each contain **eight** planes.
+PF1 holds PIXEL and the masked objects, PF2 holds PLANAR. Even a transparent
+PF1 participates in display DMA. The PLANAR cube already performs zero
+chunky-to-planar conversions during animation. Keep that invariant for 3D.
+
+| Traffic | Amount | When it occurs |
+| --- | ---: | --- |
+| Visible display payload, 4 + 4 planes | 64 KiB | Every PAL refresh, including repeats |
+| Front-to-back PF2 preservation | 32 KiB read + 32 KiB written | After a flip that changed PF2 |
+| Four destination-only PF2 clears | 32 KiB written | Every `cls(0)` in the cube loop |
+| Triangle masks and color writes | 146.42 KiB on average | Per pose in the 250-frame host trace |
+
+At 25 Hz the display consumes two refreshes per rendered frame. That brings
+the above payload to **370.42 KiB per frame** before CPU instruction fetches,
+geometry, span scratch, mask seeds, music, Copper, refresh and arbitration.
+These byte counts describe different kinds of access. Dividing their sum by
+a single RAM bandwidth would give a misleading frame time.
+
+[The drawing owner](../src/demo/drawing_host.c) currently waits for display
+and safe-buffer notifications, then calls `preserve_planar_frame()`. The
+[solid cube](../assets/demo/cube-solid.lua) immediately clears that copy.
+The worker also waits when the 16-command queue fills or `flip()` is pending.
+For each nonempty triangle the owner computes row spans, clears a scratch
+rectangle, seeds its edges, fills the mask, then updates all four planes.
+The CPU and blitter spend much of this sequence waiting for one another.
+
+### A lower bound from the actual cube
+
+Run the existing geometry test, then replay its projected triangles against
+the canonical images with the [host analysis](../scripts/analyze-planar-cube.py).
+
+```sh
+gmake solid-cube-test
+python3 scripts/analyze-planar-cube.py
+```
+
+The trace samples ten seconds at a fixed 25 Hz. Its 589 faces produce 1,178
+triangles, of which 1,177 have coverage. Count each rectangle in 16-pixel
+words × rows, including the seed immediately left of a span where possible.
+
+| Candidate | Rectangle words across 250 poses | 16-bit transfers per word | Mean blitter payload per pose |
+| --- | ---: | ---: | ---: |
+| Current triangle masks | 1,249,425 | 15 | 146.42 KiB |
+| One mask covering each pair of face triangles | 856,676 | 15 | 100.39 KiB |
+| One bounding rectangle for four direct plane fills | 694,056 | 8 | 43.38 KiB |
+
+The current path spends one transfer on mask clear (D), two on fill (A→D)
+and twelve on four composites (A, C, D). Grouping pairs would reduce this
+payload by 31.4% if their coverage can be represented exactly. The last row
+counts four A→D fills. All rows exclude the PF2 clear, CPU seed writes and
+the work needed to find visible spans. Only the first row describes the
+shipping rasterizer.
+
+The [Commodore blitter timing model](https://www.theflatnet.de/pub/cbm/amiga/AmigaDevDocs/hard_6.html)
+gives an optimistic floor. At 7.09 MHz a D-only full PF2 clear takes at least
+`16,384 × 4 / 7.09 MHz ≈ 9.24 ms`. The current triangle passes cost at least
+`4,997.7 × (4 + 4 + 4 × 6) / 7.09 MHz ≈ 22.56 ms` on average. Together that is
+**31.8 ms of a 40 ms frame** before setup, extra fill cycles, contention and
+the copy. Some CPU work can overlap this interval. A 20 ms target already
+requires a different mix of operations.
+
+### What happened when we changed the clear
+
+The following are exploratory runs of `cube-solid.lua` under FS-UAE 3.2.35,
+accuracy 1, PAL A1200, Kickstart 3.0, 2 MiB Chip RAM, no Fast RAM, with the
+four-channel MOD. The first run used `gmake solid-cube-fs-uae`. Temporary
+builds then bypassed PF2 preservation **only for this full-redraw workload**.
+All used the existing hosted display, ownership and `BLITHOG` policy. None
+of these shortcuts is enabled in the release.
+
+| PF2 policy | Clear of four 8 KiB planes | Frames / elapsed | Mean clear alone |
+| --- | --- | ---: | ---: |
+| 0.4.1 preservation | Blitter D only | 82 / 10.014 s | — |
+| Skip copy | Blitter D only | 92 / 10.061 s | 11.543 ms |
+| Skip copy | Eight `MOVE.L D0,(A0)+` | 94 / 10.062 s | 6.101 ms |
+| Skip copy | Eight `MOVE.L D0,-(A0)` | 94 / 10.062 s | 6.069 ms |
+| Skip copy | One `MOVEM.L D0-D6/A1,-(A0)` | 94 / 10.061 s | 6.090 ms |
+| Skip copy | Blitter on planes 0 and 2, CPU on 1 and 3 within PF2 | 94 / 10.061 s | 5.789 ms |
+
+The third column is the final replay of each hosted test. Its clock starts
+at the first confirmed display. It samples poses by elapsed time, so the
+sequences differ from the fixed trace. The last column comes from a separate
+diagnostic that rotated all five kernels through the same hidden bitmap.
+Each kernel cleared a nonzero test pattern correctly, then ran 193 timed
+clears. `ReadEClock` measured setup through completion at 709,379 Hz. CPU
+loops write 32 bytes per iteration, 256 iterations per plane. The split
+variant launches one D-only blit, clears the next plane with forward stores,
+waits, then repeats for the second pair.
+
+The three CPU means span 0.032 ms. Keep the simple forward loop as the
+control. [Motorola's MOVEM description](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf#page=232)
+allows predecrement through an ordinary address register. A0 can start just
+past the plane. Leave A7 available for the [Exec task stack](https://wiki.amigaos.net/wiki/Exec_Tasks).
+The split clear occupies both processors. A longer blitter-only clear could
+still finish a frame earlier if the CPU transforms the mesh during that time.
+Measure that overlap on hardware before selecting a default.
+
+### The first raster experiment
+
+For each scanline, intersect the projected faces at pixel centers. Preserve
+the existing half-open span convention. Resolve overlap in submission order
+and emit a transition whenever the visible palette index changes. At boundary
+`x`, write the bits of `left_color XOR right_color` at `x - 1`. Omit the
+off-screen seed at zero. Include the transition back to background at the
+right edge. Start with a zeroed region, then run one descending exclusive
+fill per PF2 plane, with carry reset to zero on every row.
+
+For a row containing colors `0 0 3 3 5 5 0 0`, the seed values are
+`0 3 0 6 0 5 0 0`. A right-to-left cumulative XOR reconstructs the row.
+The blitter can perform that operation independently on each bitplane.
+
+Blindly XORing every triangle edge fails on **39 pixels in frame 29 and
+4 in frame 173**. The projected triangles overlap after rounding. Resolving
+the spans first matches all 16,384,000 reference pixels on the host. This
+proves the color transition rule for the trace. Native seed generation,
+hardware readback and total cost remain open. Keep ordered masked draws for
+persistent artwork, unsupported overlap and cases where resolving costs more.
+
+## Proposed Lua contract
+
+An indexed mesh is an immutable resource. Lua controls the instance, light
+and camera. The renderer owns the vertex and index buffers, scratch storage
+and hardware schedule. A cartridge can draw the same mesh at several poses.
+
+```lua
+function main(): void
+  local cube:u8 = mesh("cube")
+  local t:fix = 0.0
+  music_play("SYS:mods/93_10_12_A_SYNTH_1.mod")
+  layer(PLANAR)
+  view3(410.0, 1.0, 32.0)
+  light3(-0.2, 0.2, -0.7)
+  while t < 10.0 do
+    cls(0)
+    pos3(0.0, 0.0, 6.0)
+    rot3(t*0.55+0.65, t*0.8, 0.0)
+    draw3(cube, FLAT)
+    flip()
+    t = time()
+  end
+end
+```
+
+| Proposed call | Behavior |
+| --- | --- |
+| `mesh("cube")` | Resolve a literal asset name at compile time. Validate and preload it before execution. Return a checked, run-local `u8` handle. |
+| `view3(focal, near, far)` | Use a centered perspective camera looking along +Z. Focal length is in pixels. Require positive near and a greater far distance. |
+| `pos3(x,y,z)`, `rot3(rx,ry,rz)` | Replace translation and angles in radians. Rotate Y, then X, then Z, then translate. |
+| `light3(x,y,z)` | Set a camera-space vector toward the light. Its magnitude encodes intensity. |
+| `draw3(id, FLAT)` or `draw3(id, WIRE)` | Snapshot the current state and enqueue one ordered PLANAR draw. WIRE uses unique mesh edges without face diagonals. |
+| `cls(color)`, `flip()` | Keep their existing layer and publication semantics. A mesh never clears or presents implicitly. |
+
+Use the same literal-resource approach as [MOD loading](MIGA-80-mod-playback.md).
+Start with these contiguous, zero-based buffers. Precompute face normals and
+deduplicate edges once during import. The first proposed layout takes 312
+bytes for the cube geometry before headers, materials and transformed scratch.
+
+| Buffer | Proposed record | Cube size |
+| --- | --- | ---: |
+| Positions | Three signed Q16.16 coordinates | 8 × 12 B |
+| Indices | One unsigned 16-bit vertex index | 24 × 2 B |
+| Faces | Four 16-bit fields for first index, vertex count, normal ID and material ID | 6 × 8 B |
+| Outward unit normals | Three signed Q16.16 components | 6 × 12 B |
+| Wire edges | Two unsigned 16-bit vertex indices | 12 × 4 B |
+
+A material selects a constant ink or an ordered ramp of PF2 indices plus
+an ambient term. For the cube, use indices 2 through 9 and ambient 0.2.
+Clamp `ambient + dot(normal, light)`
+to [0,1], then choose `clamp(ceil(8 × intensity) - 1, 0, 7)` in the ramp.
+This preserves the sample's strict threshold comparisons. Shade once per
+face. The existing color response maps the resulting index to display RGB.
+
+Start with rigid transforms, convex faces, one opaque convex mesh and a
+zero background. Use checked Q16.16 arithmetic with widened intermediates.
+Transform each shared vertex once. Rotate precomputed normals, cull back
+faces, clip edges and polygons against near and far before dividing, then
+clip to the viewport. Define rounding at shared intersections once. Cache
+the projected vertex and reuse it across faces. Use explicit draw order
+between meshes. Intersecting solids need a separate visibility solution.
+
+Keep calls within the [three-register ABI](MIGA-Lua-native-ABI-v0.md).
+Validate lengths, indices, winding, coordinate ranges, ramp entries and
+worst-case clipped output before starting the worker. Size the command,
+vertex and row-event pools at load time. Reject an oversized asset with
+its required bytes. Charge bounded native work against the execution
+budget and check for ESC between batches. Lua never receives a chip address.
+
+## Scheduling one frame
+
+The CPU and blitter share Chip RAM with the display, Copper, hardware sprites
+and Paula. There is one 68020. Two Exec tasks give us supervision, while
+useful overlap comes from starting DMA and continuing independent CPU work.
+Keep that work in the drawing owner so an interrupted Lua worker never owns
+a live blit.
+
+At Standard rate, aim to display frame N at VBlank 0 and frame N+1 at
+VBlank 2. VBlank 1 is a checkpoint for unfinished geometry, raster work
+and audio service. Start preparing the hidden bitmap as soon as it is safe.
+Queue the swap early enough to meet the display driver's cutoff. Measure
+that cutoff independently of the time the last pixel was written.
+
+| Phase | CPU work | Blitter work | Dependency |
+| --- | --- | --- | --- |
+| Acquire the hidden bitmap | Latch input, time and instance state | Finish the previous owner's operation | Both display and safe replies received |
+| Prepare | Build the matrix, rotate normals, cull and transform shared vertices | Start clearing the hidden PF2 region | The clear may overlap register-heavy math |
+| Set up | Clip, project and prepare ordered row events | Finish the clear or process the previous independent mask | Await the clear before touching its destination |
+| Rasterize | Resolve spans and seed plane N+1, or prepare the next face | Fill plane N or composite the previous mask | Distinct planes or scratch blocks, no shared word being written |
+| Publish | Complete PF1 overlays, service input and music, request a flip | Drain every write to the hidden bitmap | Present both playfields together, then await reuse permission |
+
+Use one synchronous renderer as a control. Compare it with the above schedule
+and with a CPU planar span writer for short faces. For WIRE, compare the cost
+of four line-mode setups against CPU bit writes by length and octant. Keep
+two scratch blocks only when measured overlap pays for the second allocation.
+Preserve ordering
+across mixed `line`, `tri`, text and mesh commands. A draw that reads or
+modifies a pending target must wait for its dependency. A missed deadline
+repeats the last complete frame. Never expose a partial frame or run audio
+from the render count.
+
+### Map the DMA window
+
+1. Capture the effective display mode, `DDFSTRT`, `DDFSTOP`, plane count,
+   modulos, scroll, `FMODE`, Copper moves, enabled sprite slots, Paula periods,
+   `DMACONR` and `INTENAR` for each case. On the hosted Orbys run the Copper
+   set `$0038` through `$00B8` and `FMODE=$0003`. Verify them again for 3D.
+   [AGA fetch mode](https://shanson.com/spencer/Amiga-AA-Chipset.pdf#page=24)
+   gives eight-byte bitplane fetches. Blitter channels still move 16-bit words.
+2. Record raster position and E-clock at start, clear issue/completion,
+   geometry end, first/last fill, wait entry/exit, flip request and confirmed
+   display. Track CPU-only, DMA-only, overlapping and idle periods separately.
+   Sample instrumentation overhead. A busy flag read can itself wait for the
+   bus, especially under `BLITHOG`. Compare wall time against serialized runs.
+3. Measure the same kernels starting before, inside and after the visible
+   fetch window. Compare normal arbitration against `BLITHOG`. Favor math
+   during heavy fetch and test moving long writes into lighter intervals.
+   Do not assume vertical blank can hold a whole clear. Count refresh, Copper,
+   audio, sprite, instruction and data accesses separately where observable.
+4. Extend the [exclusive DMA matrix](graphics-exclusive-benchmark.md) with
+   these kernels. Isolate display-off, four-plane single playfield, current
+   eight-plane dual playfield, Copper, four-channel audio and a real PF1 overlay.
+   A four-plane profile must remap PF2 into a single playfield with matching
+   colors. Test it only for scenes that declare no overlay. A blank PF1 on
+   the existing eight-plane screen is the control.
+
+Use hosted execution to prove correctness with ESC, CIA-B playback and
+Intuition buffer messages. The exclusive experiment needs its own VBlank,
+input, timer, display handoff and recovery path. Keep `Disable()` confined
+to the short transition windows in the existing takeover plan.
+
+## Delivery order and decision gates
+
+| Step | Deliverable | Advance when |
+| --- | --- | --- |
+| 1. Remove wasted traffic | Defer PF2 preservation until a partial write or publication needs old pixels. A full clear supersedes the pending copy. Track validity by physical buffer. | The cube performs zero preservation copies. Static PF2 survives PF1-only flips, partial writes, empty frames and the return to source. |
+| 2. Compare clear policies | Benchmark full clears, previous bounds per hidden buffer, and plane splits. Track the old object from the last use of that buffer, usually two flips ago. | No trails when an object moves, shrinks, vanishes or crosses a word boundary. Unknown contents or a background change trigger a full clear. |
+| 3. Prove geometry in native code | Load one indexed cube and render WIRE and FLAT via the existing rasterizer. Replay the same 250 input times with music independently clocked. | Eight vertex transforms at most per instance before clipping. Check near-plane crossings, shared edges, both windings, degeneracy and light thresholds. Account for every intentional difference from the Lua fixture. |
+| 4. Compare raster paths | Replay identical projected primitives through triangle masks, grouped face masks, CPU spans and resolved plane fills. Then enable overlap one dependency at a time. | Compare every PF2 pixel and untouched PF1 data. Keep frames 29 and 173 as regressions. Record setup, seeds, clears, waits and presentation in every result. |
+| 5. Expose Lua calls | Add typed intrinsics, resource validation, ABI bridges and an indexed version of the demo. Retain the original sample as the control. | Host, generated 68020 and FS-UAE agree. Test invalid handles, resource exhaustion, ESC during DMA, replays and controlled faults. |
+| 6. Select a schedule | Run the wire cube, lit cube, the same mesh at several projected sizes, and a mixed PF1 HUD with the MOD. Test sparse and overlapping geometry separately. | Publish distributions and the supported workload on a physical stock PAL A1200. Keep Fast RAM results separate. |
+
+Record vertices transformed, faces rejected, clipped primitives, row events,
+covered pixels, rectangle words, bytes by channel, queue stalls, CPU time,
+blitter occupancy, overlap, presentation latency and missed refreshes.
+Report median, p95, worst frame, missed deadlines and peak Chip RAM, including
+the largest free block. The two animation bitmaps already use 128 KiB. Count
+the editor bitmap, existing scratch and chunky storage separately before
+adding another 8 KiB mask or reserving event buffers.
+
+Use the [project frame budgets](MIGA-80-specification-and-roadmap.md#153-cpu-budgets)
+and [physical test procedure](physical-a1200-graphics-test.md). Standard gets
+40 ms per frame and at most 32 ms of CPU work for 20% headroom. Turbo gets
+20 ms and 16 ms respectively. Both require the final DMA write and publication
+to meet the display deadline. Require a 30-minute stock-machine run with
+no misses, tearing or music starvation, plus restoration and fault tests.
+Publish the smallest scene that fails as well as the largest one that passes.

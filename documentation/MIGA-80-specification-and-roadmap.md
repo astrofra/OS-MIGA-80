@@ -787,6 +787,11 @@ The baseline composition is `OBJECTS` over `PIXEL` over `PLANAR`, with no blendi
 
 ### 11.2 Operation routing and authoritative semantics
 
+The [planar 3D roadmap](MIGA-80-planar-3d-roadmap.md) proposes an optional
+indexed mesh renderer on PLANAR. It includes a reproducible cube workload
+and a comparison of CPU and blitter work. The proposed calls remain
+experimental pending the Phase 2 measurements.
+
 High-level operations map to the cheapest conforming backend rather than implicitly touching a generic full-screen framebuffer:
 
 | Operation family | Preferred path |
