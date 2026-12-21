@@ -17,22 +17,28 @@ struct miga80_stop_injector {
     int timer_open;
     int input_open;
     int pending;
+    int test_mouse;
     unsigned int phase;
 };
 
-static int send_key(struct miga80_stop_injector *injector, UWORD code,
-                     UWORD qualifier)
+static int send_input(struct miga80_stop_injector *injector, UBYTE event_class,
+                      UWORD code, UWORD qualifier)
 {
     struct InputEvent event;
 
     (void)memset(&event, 0, sizeof(event));
-    event.ie_Class = IECLASS_RAWKEY;
+    event.ie_Class = event_class;
     event.ie_Code = code;
     event.ie_Qualifier = qualifier;
     injector->input->io_Command = IND_WRITEEVENT;
     injector->input->io_Data = (APTR)&event;
     injector->input->io_Length = sizeof(event);
     return DoIO((struct IORequest *)injector->input) == 0;
+}
+
+static int send_key(struct miga80_stop_injector *injector, UWORD code, UWORD qualifier)
+{
+    return send_input(injector, IECLASS_RAWKEY, code, qualifier);
 }
 
 static void arm_timer(struct miga80_stop_injector *injector, ULONG micros)
@@ -57,6 +63,13 @@ static int service_timer(void *data, ULONG signals)
         return 0;
     }
     if (injector->phase == 0U) {
+        /* Input still belongs to Intuition. The compiled program's window
+         * must receive neither half of a click while Escape remains live. */
+        if (injector->test_mouse &&
+            (!send_input(injector, IECLASS_RAWMOUSE, IECODE_LBUTTON,
+                         IEQUALIFIER_RELATIVEMOUSE | IEQUALIFIER_LEFTBUTTON) ||
+             !send_input(injector, IECLASS_RAWMOUSE, IECODE_LBUTTON | IECODE_UP_PREFIX,
+                         IEQUALIFIER_RELATIVEMOUSE))) { return 0; }
         /* F5 during a run must not queue a second compilation. */
         if (!send_key(injector, 0x54U, 0U) ||
             !send_key(injector, 0xd4U, 0U)) {
@@ -81,7 +94,7 @@ static int service_timer(void *data, ULONG signals)
 }
 
 struct miga80_stop_injector *miga80_stop_injector_start(
-    struct miga80_supervisor_events *events, ULONG delay_micros)
+    struct miga80_supervisor_events *events, ULONG delay_micros, int test_mouse)
 {
     struct miga80_stop_injector *injector =
         AllocMem(sizeof(*injector), MEMF_PUBLIC | MEMF_CLEAR);
@@ -89,6 +102,7 @@ struct miga80_stop_injector *miga80_stop_injector_start(
     if (injector == NULL) {
         return NULL;
     }
+    injector->test_mouse = test_mouse;
     injector->timer_port = CreateMsgPort();
     injector->input_port = CreateMsgPort();
     if (injector->timer_port == NULL || injector->input_port == NULL) {

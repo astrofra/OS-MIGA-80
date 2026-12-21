@@ -289,12 +289,24 @@ for field in ("encoded_bytes", "encoded_checksum"):
     assert amiga[field] == host["o1_" + field], amiga
 assert amiga["runtime_fault"] == "0" and int(amiga["execution_budget_remaining"]) > 0, amiga
 assert amiga["music_starts"] == "1" and amiga["music_dma_seen"] == "15", amiga
+assert amiga["mouse_muted"] == amiga["mouse_restored"] == "1", amiga
+fmode = int(amiga["fmode"],16)
+assert fmode != 0xffff and (fmode & 3) == 3, amiga
+if int(amiga["blitter_batches"]):
+    always, seen = (int(amiga[key],16) for key in ("blit_dma_always","blit_dma_seen"))
+    interrupts = int(amiga["blit_intena_always"],16)
+    # AGA fetch, Copper, blitter and BLITHOG. The pointer is the only
+    # hardware sprite on the standalone boot disk. Keep CIA-B and VBlank.
+    assert (always & 0x7c0) == 0x7c0 and (interrupts & 0x6020) == 0x6020, amiga
+    assert amiga["sprite_dma_paused"] == "1" and (seen & 0x20) == 0, amiga
+    print(f"PASS  FMODE=${fmode:04x}, {amiga['blitter_batches']} BLITHOG batches, "
+          f"DMACON always=${always:04x} seen=${seen:04x}, INTENA always=${interrupts:04x}, mouse restored")
 frames, seconds = int(amiga["frames"]), int(amiga["elapsed_q16"]) / 65536
 lines, conversions = int(amiga["planar_lines"]), int(amiga["c2p_calls"])
 if mode == "ORBYS":
     assert 3000 <= int(amiga["music_ticks"]) < 3120, amiga
     assert frames >= 8 and 60.7 <= seconds < 62, amiga
-    assert lines > 112 and 0 < conversions < frames, amiga
+    assert lines > 112 and 0 < conversions < frames and int(amiga["blitter_batches"]) > 0, amiga
     balls = int(amiga["object_frames"])
     span = int(amiga["object_span_q16"]) / 65536
     assert balls > 1 and int(amiga["object_count"]) == 64 * balls, amiga

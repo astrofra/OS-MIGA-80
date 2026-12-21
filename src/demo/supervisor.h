@@ -16,6 +16,7 @@ struct miga80_supervisor_observation {
     int finished;
     int interrupted;
     int stack_intact;
+    ULONG mouse_messages;
 };
 
 /* Extra events are serviced by the owner, never by the disposable worker.

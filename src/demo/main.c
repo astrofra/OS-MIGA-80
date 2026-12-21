@@ -18,6 +18,7 @@
 #include <graphics/rastport.h>
 #include <graphics/videocontrol.h>
 #include <graphics/view.h>
+#include <hardware/dmabits.h>
 #include <intuition/intuition.h>
 #include <intuition/intuitionbase.h>
 #include <intuition/screens.h>
@@ -102,6 +103,11 @@ struct demo_compile_request {
 
 static struct demo_compile_request compiler_request;
 static int compiler_run_result;
+/* Save only scalar metrics across StackSwap. The final report can then be
+ * written in one forward pass after stack and input restoration. */
+static struct {
+    ULONG nodes, statements, instructions, blocks, values, code_bytes, code_checksum;
+} last_compile;
 static struct miga80_drawing_context last_drawing_context;
 #define last_runtime last_drawing_context.runtime
 static uint32_t last_planar_checksum;
@@ -121,6 +127,8 @@ static int force_runtime_fault;
 static const char *last_failure;
 static struct Window *active_window;
 static UWORD *blank_pointer;
+static struct miga80_video_stats last_video;
+static struct { int muted, sprite_paused, restored; } last_mouse;
 static int supervisor_enabled = 1;
 static int escape_held;
 static struct miga80_supervisor_observation last_supervisor;
@@ -434,12 +442,7 @@ static int write_success_report(
     return success;
 }
 
-static int write_run_report(
-    const char *path, const struct Miga80SourceViewMetrics *metrics,
-    const struct miga80_ast_function *ast,
-    const struct miga80_ir_function *ir,
-    const struct miga80_value_function *value_ir, const uint8_t *code,
-    size_t code_size, uint32_t framebuffer_checksum)
+static int write_run_report(const char *path, const struct Miga80SourceViewMetrics *metrics)
 {
     BPTR output;
     int success;
@@ -466,22 +469,21 @@ static int write_run_report(
         write_text(output, "\nsource_checksum=") &&
         write_hex32(output, metrics->source_checksum) &&
         write_text(output, "\nast_nodes=") &&
-        write_decimal(output, ast->node_count) &&
+        write_decimal(output, last_compile.nodes) &&
         write_text(output, "\nast_statements=") &&
-        write_decimal(output, ast->statement_count) &&
+        write_decimal(output, last_compile.statements) &&
         write_text(output, "\nir_instructions=") &&
-        write_decimal(output, ir->instruction_count) &&
+        write_decimal(output, last_compile.instructions) &&
         write_text(output, "\nir_blocks=") &&
-        write_decimal(output, ir->block_count) &&
+        write_decimal(output, last_compile.blocks) &&
         write_text(output, "\nvalue_instructions=") &&
-        write_decimal(output, value_ir->value_count) &&
+        write_decimal(output, last_compile.values) &&
         write_text(output, "\nencoded_bytes=") &&
-        write_decimal(output, code_size) &&
+        write_decimal(output, last_compile.code_bytes) &&
         write_text(output, "\nencoded_checksum=") &&
-        write_hex32(output,
-                    miga80_source_view_checksum(code, code_size)) &&
+        write_hex32(output, last_compile.code_checksum) &&
         write_text(output, "\nframebuffer_checksum=") &&
-        write_hex32(output, framebuffer_checksum) &&
+        write_hex32(output, last_framebuffer_checksum) &&
         write_text(output,
                    "\ncompiler=typed-value-ir-direct-o1-guarded\n"
                    "palette=workbench-sunset\n"
@@ -494,26 +496,8 @@ static int write_run_report(
         write_text(output, "\nsupervision=") &&
         write_text(output, supervisor_enabled ? "exec-task" : "disabled") &&
         write_text(output, "\n");
-    if (!Close(output)) {
-        success = 0;
-    }
-    return success;
-}
-
-static int append_stack_restore_report(const char *path)
-{
-    BPTR output = Open((STRPTR)path, MODE_READWRITE);
-    int success;
-
-    if (output == (BPTR)0 || Seek(output, 0L, OFFSET_END) < 0L) {
-        if (output != (BPTR)0) {
-            (void)Close(output);
-        }
-        return 0;
-    }
-    success = 1;
     if (last_animation_frames != 0U) {
-        success = write_text(output, "frames=") &&
+        success = success && write_text(output, "frames=") &&
             write_decimal(output, last_animation_frames) &&
             write_text(output, "\nelapsed_q16=") &&
             write_decimal(output, last_animation_elapsed) &&
@@ -532,6 +516,20 @@ static int append_stack_restore_report(const char *path)
             write_text(output, "\nmusic_dma_seen=") &&
             write_decimal(output, last_music.dma_seen) &&
             write_text(output, "\n");
+        success = success && write_text(output, "fmode=") && write_hex32(output, last_video.fmode) &&
+            write_text(output, "\nddf_start=") && write_hex32(output, last_video.ddf_start) &&
+            write_text(output, "\nddf_stop=") && write_hex32(output, last_video.ddf_stop) &&
+            write_text(output, "\nmouse_muted=") && write_decimal(output, last_mouse.muted) &&
+            write_text(output, "\nsprite_dma_paused=") && write_decimal(output, last_mouse.sprite_paused) &&
+            write_text(output, "\nmouse_restored=") && write_decimal(output, last_mouse.restored) &&
+            write_text(output, "\nblitter_batches=") && write_decimal(output, last_video.batches) &&
+            write_text(output, "\n");
+        if (last_video.batches != 0U) {
+            success = success && write_text(output, "blit_dma_always=") && write_hex32(output, last_video.dma_always) &&
+                write_text(output, "\nblit_dma_seen=") && write_hex32(output, last_video.dma_seen) &&
+                write_text(output, "\nblit_intena_always=") && write_hex32(output, last_video.intena_always) &&
+                write_text(output, "\n");
+        }
         if (last_objects.frames != 0U) {
             success = success && write_text(output, "object_frames=") &&
                 write_decimal(output, last_objects.frames) &&
@@ -1403,6 +1401,53 @@ static int service_run_events(void *data, ULONG signals)
            events->drawing.service(events->drawing.data, signals);
 }
 
+/* A transparent pointer alone still leaves the window subscribed to mouse
+ * events. Keep its nonempty keyboard port and restore the exact subscription
+ * after joining the worker, including on an Escape or controlled fault. */
+struct run_input {
+    ULONG idcmp;
+    UWORD resume_sprite;
+    int active;
+};
+
+static int suspend_run_mouse(struct run_input *input)
+{
+    volatile struct Custom *hw = (volatile struct Custom *)0xdff000UL;
+    struct Screen *screen = active_window->WScreen;
+    input->idcmp = active_window->IDCMPFlags;
+    if (!(input->idcmp & IDCMP_RAWKEY) ||
+        !ModifyIDCMP(active_window, input->idcmp & ~(IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE))) {
+        return 0;
+    }
+    input->active = 1;
+    if (blank_pointer != NULL) { SetPointer(active_window, blank_pointer, 1, 16, 0, 0); }
+    /* SPREN is global. Only blank DMA on the standalone boot screen with
+     * no other screen or reserved hardware sprite. OBJECTS are PF1 BOBs. */
+    Forbid();
+    if (IntuitionBase->FirstScreen == screen && screen->NextScreen == NULL &&
+        IntuitionBase->ActiveWindow == active_window && !(GfxBase->SpriteReserved & 0xfeU)) {
+        input->resume_sprite = hw->dmaconr & DMAF_SPRITE;
+        if (input->resume_sprite) { hw->dmacon = DMAF_SPRITE; }
+    }
+    Permit();
+    last_mouse.muted = !(active_window->IDCMPFlags & (IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE)) &&
+        (active_window->IDCMPFlags & IDCMP_RAWKEY) && blank_pointer != NULL;
+    last_mouse.sprite_paused = input->resume_sprite != 0U;
+    return 1;
+}
+
+static int resume_run_mouse(struct run_input *input)
+{
+    volatile struct Custom *hw = (volatile struct Custom *)0xdff000UL;
+    if (!input->active) { return 1; }
+    if (input->resume_sprite) { hw->dmacon = DMAF_SETCLR | DMAF_SPRITE; }
+    if (blank_pointer != NULL) { ClearPointer(active_window); }
+    last_mouse.restored = ModifyIDCMP(active_window, input->idcmp) &&
+        active_window->IDCMPFlags == input->idcmp &&
+        (!input->resume_sprite || (hw->dmaconr & DMAF_SPRITE));
+    return last_mouse.restored;
+}
+
 static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
 {
     struct Screen *screen = compiler_request.screen;
@@ -1427,7 +1472,7 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
     uint32_t framebuffer_checksum;
     const char *failure = "compiler_memory";
     int success = 0;
-    int pointer_hidden = 0;
+    struct run_input input = {0};
 
     last_failure = NULL;
     ++compile_attempts;
@@ -1438,6 +1483,8 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
     (void)memset(&last_music, 0, sizeof(last_music));
     (void)memset(&last_c2p, 0, sizeof(last_c2p));
     (void)memset(&last_objects, 0, sizeof(last_objects));
+    (void)memset(&last_video, 0, sizeof(last_video));
+    (void)memset(&last_mouse, 0, sizeof(last_mouse));
     last_graphics_readback = 0;
     (void)memset(&last_runtime, 0, sizeof(last_runtime));
     error_status[0] = '\0';
@@ -1556,10 +1603,6 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
             failure = "animation_memory";
             goto cleanup;
         }
-        if (animated && blank_pointer != NULL) {
-            SetPointer(active_window, blank_pointer, 1, 16, 0, 0);
-            pointer_hidden = 1;
-        }
     }
     last_drawing_context.sin_handler = (uint32_t)(uintptr_t)miga80_runtime_sin;
     last_drawing_context.cos_handler = (uint32_t)(uintptr_t)miga80_runtime_cos;
@@ -1595,13 +1638,17 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
     last_runtime.stack_top = (uint32_t)(uintptr_t)(
         runtime_stack + DEMO_STACK_GUARD_BYTES + DEMO_RUNTIME_STACK_BYTES);
     (void)memset(&last_supervisor, 0, sizeof(last_supervisor));
+    if (!suspend_run_mouse(&input)) {
+        failure = "runtime_mouse_setup";
+        goto cleanup;
+    }
     if (supervisor_enabled) {
         struct miga80_supervisor_events events;
         struct miga80_stop_injector *injector = NULL;
         int supervised;
 
         if (test_escape) {
-            injector = miga80_stop_injector_start(&run_events.input_test, test_escape_delay);
+            injector = miga80_stop_injector_start(&run_events.input_test, test_escape_delay, 1);
             if (injector == NULL) {
                 failure = "stop_injector_setup";
                 goto cleanup;
@@ -1672,11 +1719,14 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
             goto cleanup;
         }
     }
-    if (report_path != NULL &&
-        !write_run_report(report_path, metrics, ast, ir, value_ir, code,
-                           code_size, framebuffer_checksum)) {
-        failure = "write_run_report";
-        goto cleanup;
+    if (report_path != NULL) {
+        last_compile.nodes = ast->node_count;
+        last_compile.statements = ast->statement_count;
+        last_compile.instructions = ir->instruction_count;
+        last_compile.blocks = ir->block_count;
+        last_compile.values = value_ir->value_count;
+        last_compile.code_bytes = code_size;
+        last_compile.code_checksum = miga80_source_view_checksum(code, code_size);
     }
     success = 1;
 
@@ -1689,6 +1739,7 @@ cleanup:
         last_animation_elapsed = miga80_host_drawing_elapsed(drawing);
         miga80_host_drawing_c2p_stats(drawing, &last_c2p);
         miga80_host_object_stats(drawing, &last_objects);
+        miga80_host_video_stats(drawing, &last_video);
         surface = miga80_host_drawing_surface(drawing);
         last_planar_checksum = miga80_source_view_checksum(surface->planes[0],
                                                           4U * MIGA80_DRAW_PLANE_BYTES);
@@ -1696,7 +1747,10 @@ cleanup:
         last_planar_triangles = miga80_host_drawing_triangles(drawing);
         miga80_host_drawing_destroy(drawing);
     }
-    if (pointer_hidden) { ClearPointer(active_window); }
+    if (!resume_run_mouse(&input)) {
+        failure = "runtime_mouse_restore";
+        success = 0;
+    }
     last_failure = success ? NULL : failure;
     if (!success) {
         if (error_status[0] == '\0') {
@@ -1786,12 +1840,12 @@ static int compile_and_run(struct Screen *screen, uint8_t *chunky,
         return 0;
     }
     if (compiler_run_result && report_path != NULL &&
-        !append_stack_restore_report(report_path)) {
+        !write_run_report(report_path, metrics)) {
         (void)snprintf(error_status, error_capacity,
-                       "ERROR - STACK RESTORE REPORT");
-        last_failure = "write_stack_restore_report";
+                       "ERROR - WRITE RUN REPORT");
+        last_failure = "write_run_report";
         (void)write_failure_report(report_path,
-                                   "write_stack_restore_report");
+                                   "write_run_report");
         return 0;
     }
     if (report_path != NULL && last_failure != NULL &&
@@ -2891,6 +2945,8 @@ static int workflow_case(struct Screen *screen, uint8_t *chunky,
          (last_failure == NULL ||
           strcmp(last_failure, expected_failure) != 0)) ||
         last_runtime.fault_code != expected_fault ||
+        ((expected_failure == NULL || expected_fault != 0U) &&
+         (!last_mouse.muted || !last_mouse.restored)) ||
         (expected_failure == NULL &&
          last_framebuffer_checksum != UINT32_C(0xc4604fc7)) ||
         (expected_fault != 0U &&
@@ -2956,6 +3012,7 @@ static int run_graphics_regression(struct Screen *screen, uint8_t *chunky)
             last_framebuffer_checksum != (objects ? DRAW_SPRITE_PIXEL : DRAW_TEST_PIXEL) ||
             last_planar_checksum != (objects ? DRAW_SPRITE_PLANAR : DRAW_TEST_PLANAR) ||
             last_planar_lines != (objects ? 0U : DRAW_TEST_LINES) || !last_graphics_readback ||
+            !last_mouse.muted || !last_mouse.restored ||
             (objects && (last_animation_frames != 6U || last_objects.frames != 5U ||
                 last_objects.conversions != 2U || last_c2p.calls != 3U)) ||
             last_runtime.fault_code != 0U) {
@@ -3142,7 +3199,8 @@ static int stop_case(struct Screen *screen, uint8_t *chunky,
         last_runtime.fault_line != 0U || last_runtime.fault_column != 0U ||
         last_runtime.budget == 0U || !last_supervisor.started ||
         last_supervisor.finished || !last_supervisor.interrupted ||
-        !last_supervisor.stack_intact ||
+        !last_supervisor.stack_intact || last_supervisor.mouse_messages != 0U ||
+        !last_mouse.muted || !last_mouse.restored ||
         (unguarded && last_runtime.budget != execution_budget)) {
         return 0;
     }
@@ -3264,7 +3322,7 @@ static int write_stop_report(const char *path, int passed)
     success = write_text(output, "miga80_stop_report=1\n") &&
         (passed ? write_text(output,
             "supervision=exec-task\nstopped_runs=13\n"
-            "input_device_escape=pass\nguarded_loop=pass\n"
+            "input_device_escape=pass\nmouse_suppressed_restored=pass\nguarded_loop=pass\n"
             "unguarded_loop=pass\nstalled_service=pass\nplanar_blitter=pass\n"
             "held_escape=pass\nrun_key_not_replayed=pass\n"
             "source_return=pass\nstopped_report=pass\nsignals_released=pass\n"
@@ -3429,7 +3487,7 @@ static int run_intro_regression(struct Screen *screen, uint8_t *chunky)
         baseline = AvailMem(MEMF_PUBLIC);
     }
     intro_failure = "intro_escape_setup";
-    injector = miga80_stop_injector_start(&events, 100000U);
+    injector = miga80_stop_injector_start(&events, 100000U, 0);
     if (injector == NULL) { goto done; }
     intro_test_events = &events;
     result = miga80_intro_run(screen, poll_intro_input, active_window, &stats);
@@ -3662,7 +3720,7 @@ int main(int argc, char **argv)
         goto cleanup;
     }
     active_window = window;
-    /* Reuse this transparent sprite during animations. Keep its Chip RAM
+    /* Reuse this transparent sprite for all compiled programs. Keep its Chip RAM
      * alive until both the window and screen are closed. */
     blank_pointer = (UWORD *)AllocMem(6U * sizeof(UWORD), MEMF_CHIP | MEMF_CLEAR);
     if (splash) {

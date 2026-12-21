@@ -2,6 +2,7 @@ miga80_stop_report=1
 supervision=exec-task
 stopped_runs=13
 input_device_escape=pass
+mouse_suppressed_restored=pass
 guarded_loop=pass
 unguarded_loop=pass
 stalled_service=pass

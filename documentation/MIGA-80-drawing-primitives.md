@@ -143,13 +143,37 @@ texture, C/D pointers to each plane, and minterm `$CA` to replace the selected
 bits. `BLTSIZE` starts each plane operation last. The algorithm follows the
 [Commodore Hardware Reference Manual, blitter line mode](https://www.theflatnet.de/pub/cbm/amiga/AmigaDevDocs/hard_6.html#6-8).
 
-DMA and blitter priority are enabled for the batch; only the bits changed by
-this batch are restored afterward. Every DMA write finishes before
-`DisownBlitter` and `Permit`. Each clipped line touches at most 256 pixels
-per plane. The animation extension also queues full-plane clears (8,192
-bytes per plane), within the same limit of 16 commands per batch. This is a bounded suspension of OS task switching. Interrupts and
-the display remain active, allowing keyboard/timer delivery; it does not yet
-implement a whole-program exclusive takeover with a private input interrupt.
+PLANAR commands, OBJECTS and PF1 erasure share the same ownership code.
+The owner enables blitter DMA and `BLITHOG` for the batch. The latter gives
+the blitter priority over the CPU in otherwise available Chip RAM slots.
+Every DMA write finishes before the owner restores the bits it changed,
+calls `DisownBlitter` and ends the scheduling lock with `Permit`. A clipped
+line touches at most 256 pixels per plane. A full-plane clear writes 8,192
+bytes using channel D alone. Each batch holds at most 16 commands.
+
+`Forbid` suspends task switching during a batch. Interrupts stay live for
+the CIA-B music timer, keyboard and display. The owner and worker use Exec
+signals and the display buffer messages from graphics.library between
+batches. Masking interrupts throughout a program would block these services.
+
+The animation report records the active merged Copper list's `FMODE` and
+display fetch window at the first confirmed flip. With both low bits set,
+AGA fetches eight bytes per bitplane access. The blitter still operates on
+16-bit words. See the [Commodore AA specification, page 24](https://shanson.com/spencer/Amiga-AA-Chipset.pdf#page=24)
+and the [Hardware Reference Manual on blitter DMA](https://www.theflatnet.de/pub/cbm/amiga/AmigaDevDocs/hard_6.html).
+At batch entry the owner samples `DMACONR` and `INTENAR`. The report's
+`always` fields intersect the samples and `seen` combines them by OR.
+These masks describe enabled channels and interrupts. They cannot count
+transfers or interrupt calls. See the [Orbys measurements](MIGA-80-orbys.md).
+
+Before any compiled program starts, including a single-frame program,
+MIGA-80 hides the pointer and removes mouse buttons and motion from its
+window's IDCMP subscription. Raw keys remain enabled for ESC. On a sole
+active MIGA-80 screen with no additional reserved hardware sprites, the
+owner also pauses sprite DMA. After the worker exits, stops or faults,
+the owner restores the window subscription and pointer and re-enables
+sprite DMA only if it suspended it. Other applications retain their
+AmigaOS input handling.
 
 The generated worker holds no blitter ownership, allocation, pending I/O, or
 hardware register access. ESC can remove it during computation or while it
@@ -177,6 +201,8 @@ gmake drawing-test
 gmake check
 gmake miga80-demo-adf-fs-uae-graphics
 gmake miga80-demo-adf-fs-uae-stop
+gmake miga80-demo-adf-fs-uae-workflow
+gmake orbys-fs-uae
 ```
 
 The direct-execution comparison uses the same expected graphics report:
@@ -209,9 +235,13 @@ its own allocation while task switching is suspended: eight-plane dual mode,
 PF1 priority, PF2 offset, palette XOR, and both RGB nibbles of all 32 colors.
 These checks are specific to the current exclusive screen without raster
 effects; a future scanline palette needs checks at each visible interval.
-`STOPTEST` additionally stops
-an unguarded infinite PLANAR-line loop with real input.device ESC delivery and
-requires that hardware lines have actually executed before interruption.
+`STOPTEST` injects a mouse click through input.device before F5 and ESC.
+It checks that no mouse messages reach the supervisor, that ESC still stops
+the program and that the window's original input mask is restored. The
+unguarded PLANAR loop must execute hardware lines before it stops.
+`SELFTEST` checks the same restoration after normal completion, budget
+exhaustion and a forced division fault. The Orbys test checks the AGA fetch
+mode and the DMA and interrupt masks alongside playback and sprite counts.
 
 Reports: `build/reports/drawing-host.txt`,
 `build/reports/source-view-adf-graphics-fs-uae.txt`, and

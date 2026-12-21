@@ -12,6 +12,13 @@ enum miga80_c2p_backend {
     MIGA80_C2P_MASK32, MIGA80_C2P_KALMS, MIGA80_C2P_REFERENCE,
     MIGA80_C2P_DEFAULT = MIGA80_C2P_KALMS
 };
+struct miga80_video_stats {
+    ULONG batches;
+    UWORD fmode, ddf_start, ddf_stop;
+    UWORD dma_always, dma_seen, intena_always;
+};
+void miga80_host_video_stats(struct miga80_host_drawing *drawing,
+    struct miga80_video_stats *stats);
 struct miga80_object_stats {
     ULONG frames, count, conversions, first_q16, last_q16;
 };

@@ -54,6 +54,8 @@ work or insert a writable project disk for persistent work.
 F5 compiles and runs the live in-memory source without saving it first. ESC
 returns from the result or error screen, and stops a running demo. CTRL-Q
 closes MIGA-80. Text and shortcuts follow the AmigaOS keyboard layout.
+During any compiled program MIGA-80 hides the pointer and ignores mouse
+clicks. The mouse returns on completion, ESC or a handled runtime error.
 Runtime diagnostics go to RAM:MIGA80-BOOTED.TXT.
 
 Documents are limited to 16 KiB and use printable ASCII, tabs and LF newlines;
@@ -97,9 +99,11 @@ color writes. PIXEL triangles use an integer edge walker and ASM span fill.
 The runtime preallocates an 8 KiB mask and about 1 KiB of edge scratch.
 
 PIXEL lines use CPU Bresenham. PLANAR lines use direct blitter registers.
-The owner takes the blitter for batches of at most 16 commands, suspends
-task switching for each batch, waits for completion, and returns it.
-Interrupts remain active. PLANAR pset uses CPU bit writes in command order.
+The owner takes the blitter for batches of at most 16 commands, enables
+BLITHOG, suspends task switching, then waits for completion and returns it.
+Interrupts stay live for the display, music and keyboard. On the standalone
+boot screen the runtime pauses sprite DMA while the pointer is hidden.
+PLANAR pset uses CPU bit writes in command order.
 
 sin(fix) and cos(fix) use radians and signed Q16.16. cls(u8) clears the
 selected layer. flip() publishes the hidden bitmap and waits until the

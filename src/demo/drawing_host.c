@@ -3,6 +3,9 @@
 #include <exec/memory.h>
 #include <exec/tasks.h>
 #include <graphics/gfx.h>
+#include <graphics/copper.h>
+#include <graphics/gfxbase.h>
+#include <graphics/view.h>
 #include <hardware/blit.h>
 #include <hardware/custom.h>
 #include <hardware/dmabits.h>
@@ -51,6 +54,7 @@ struct miga80_host_drawing {
     enum miga80_c2p_backend backend;
     struct miga80_c2p_stats c2p;
     struct miga80_object_stats objects;
+    struct miga80_video_stats video;
     struct miga80_bob_cache *cache;
     struct miga80_bob batch[MIGA80_BOB_BATCH];
     struct pf1_buffer pf1[2];
@@ -321,6 +325,54 @@ static void draw_hardware_triangle(struct miga80_host_drawing *drawing,
     ++drawing->triangles;
 }
 
+/* FMODE is write-only. Inspect the active merged Copper program on the
+ * first confirmed animation frame, before Intuition can replace the list. */
+static void sample_display(struct miga80_video_stats *stats)
+{
+    const struct cprlist *list;
+    ULONG i;
+    Forbid();
+    list = GfxBase->ActiView != NULL ? GfxBase->ActiView->LOFCprList : NULL;
+    if (list != NULL && list->start != NULL && list->start == GfxBase->LOFlist &&
+        list->MaxCount > 0 && list->MaxCount <= 4096) {
+        for (i = 0U; i < (ULONG)list->MaxCount; ++i) {
+            UWORD reg = list->start[2U*i], value = list->start[2U*i+1U];
+            if (reg == 0xffffU && value == 0xfffeU) { break; }
+            if (reg == 0x1fcU) { stats->fmode = value; }
+            if (reg == 0x092U) { stats->ddf_start = value; }
+            if (reg == 0x094U) { stats->ddf_stop = value; }
+        }
+    }
+    Permit();
+}
+
+/* Acquire ownership before suppressing task switches. Interrupts stay live
+ * for the tracker, input and graphics.library. Sample enables, not BBUSY. */
+static UWORD begin_blits(struct miga80_host_drawing *drawing)
+{
+    struct miga80_video_stats *stats = &drawing->video;
+    UWORD saved, enabled;
+    OwnBlitter();
+    WaitBlit();
+    Forbid();
+    saved = draw_custom->dmaconr;
+    draw_custom->dmacon = DMAF_SETCLR | DMAF_BLITTER | DMAF_BLITHOG;
+    enabled = draw_custom->dmaconr & (DMAF_ALL | DMAF_MASTER | DMAF_BLITHOG);
+    stats->dma_always &= enabled;
+    stats->dma_seen |= enabled;
+    stats->intena_always &= draw_custom->intenar;
+    ++stats->batches;
+    return saved;
+}
+
+static void end_blits(UWORD saved)
+{
+    wait_blitter();
+    draw_custom->dmacon = (UWORD)((DMAF_BLITTER | DMAF_BLITHOG) & ~saved);
+    DisownBlitter();
+    Permit();
+}
+
 void miga80_host_drawing_flush(struct miga80_host_drawing *drawing)
 {
     ULONG index;
@@ -329,14 +381,7 @@ void miga80_host_drawing_flush(struct miga80_host_drawing *drawing)
     if (drawing->count == 0U) {
         return;
     }
-    /* Ownership may sleep: acquire before Forbid. The worker never owns
-     * the hardware. At most 16 clipped commands run with task switching
-     * suspended; keyboard/timer interrupts remain enabled for ESC. */
-    OwnBlitter();
-    WaitBlit();
-    Forbid();
-    saved_dma = draw_custom->dmaconr;
-    draw_custom->dmacon = DMAF_SETCLR | DMAF_BLITTER | DMAF_BLITHOG;
+    saved_dma = begin_blits(drawing);
     for (index = 0U; index < drawing->count; ++index) {
         const struct draw_command *command = &drawing->commands[index];
         if (command->pixel == 3U) {
@@ -352,12 +397,8 @@ void miga80_host_drawing_flush(struct miga80_host_drawing *drawing)
             draw_hardware_line(drawing, &command->line);
         }
     }
-    wait_blitter();
-    draw_custom->dmacon = (UWORD)((DMAF_BLITTER | DMAF_BLITHOG) & ~saved_dma);
     drawing->count = 0U;
-    /* No DMA remains when the OS regains the resource or the task yields. */
-    DisownBlitter();
-    Permit();
+    end_blits(saved_dma);
 }
 
 static void command_ready(struct miga80_host_drawing *drawing)
@@ -436,34 +477,22 @@ static void preserve_planar_frame(struct miga80_host_drawing *drawing)
 /* PF1 is shared by the chunky image and the transient objects. A back
  * buffer only needs to lose the objects drawn into that same buffer two
  * flips ago. PF2, including its palette and mountains, is never touched. */
-static UWORD begin_objects(void)
+static UWORD begin_objects(struct miga80_host_drawing *drawing)
 {
-    UWORD saved;
-    OwnBlitter();
-    WaitBlit();
-    Forbid();
-    saved = draw_custom->dmaconr;
-    draw_custom->dmacon = DMAF_SETCLR | DMAF_BLITTER | DMAF_BLITHOG;
+    const UWORD saved = begin_blits(drawing);
     draw_custom->bltcon1 = 0U;
     draw_custom->bltafwm = draw_custom->bltalwm = 0xffffU;
     return saved;
 }
 
-static void end_objects(UWORD saved)
-{
-    wait_blitter();
-    draw_custom->dmacon = (UWORD)((DMAF_BLITTER | DMAF_BLITHOG) & ~saved);
-    DisownBlitter();
-    Permit();
-}
-
-static void erase_objects(struct BitMap *bitmap, const struct pf1_buffer *back)
+static void erase_objects(struct miga80_host_drawing *drawing, struct BitMap *bitmap,
+                          const struct pf1_buffer *back)
 {
     const unsigned int width = back->right - back->left;
     const unsigned int height = back->bottom - back->top;
     const ULONG offset = back->top * 32U + back->left * 2U;
     unsigned int plane;
-    UWORD saved = begin_objects();
+    UWORD saved = begin_objects(drawing);
     draw_custom->bltcon0 = DEST;
     draw_custom->bltdmod = (UWORD)(32U - 2U * width);
     for (plane = 0U; plane < 4U; ++plane) {
@@ -471,7 +500,7 @@ static void erase_objects(struct BitMap *bitmap, const struct pf1_buffer *back)
         draw_custom->bltdpt = bitmap->Planes[2U * plane] + offset;
         draw_custom->bltsize = (UWORD)((height << 6) | width);
     }
-    end_objects(saved);
+    end_blits(saved);
 }
 
 static void draw_objects(struct miga80_host_drawing *drawing, struct BitMap *bitmap,
@@ -488,7 +517,7 @@ static void draw_objects(struct miga80_host_drawing *drawing, struct BitMap *bit
         /* Prepare outside the critical section. No worker allocations or DMA. */
         const unsigned int count = miga80_bob_batch(drawing->cache, sprites, first,
                                                      drawing->batch);
-        const UWORD saved = begin_objects();
+        const UWORD saved = begin_objects(drawing);
         draw_custom->bltcon0 = SRCA | SRCB | SRCC | DEST | 0xcaU;
         for (i = 0U; i < count; ++i) {
             const struct miga80_bob *b = &drawing->batch[i];
@@ -508,7 +537,7 @@ static void draw_objects(struct miga80_host_drawing *drawing, struct BitMap *bit
                 draw_custom->bltsize = (UWORD)((b->height << 6) | b->width);
             }
         }
-        end_objects(saved);
+        end_blits(saved);
         first += count;
     }
     drawing->objects.count += first;
@@ -559,7 +588,7 @@ static int service_drawing(void *data, ULONG signals)
                 back->right = 16U;
                 back->bottom = 256U;
             }
-            erase_objects(bitmap, back);
+            erase_objects(drawing, bitmap, back);
         }
         back->stale = 0;
         draw_objects(drawing, bitmap, back);
@@ -575,6 +604,7 @@ static int service_drawing(void *data, ULONG signals)
         drawing->pending = 0U;
     }
     if (drawing->pending == 3U && miga80_animation_poll(drawing->animation)) {
+        if (miga80_animation_frames(drawing->animation) == 1U) { sample_display(&drawing->video); }
         if (drawing->surface.sprites != NULL && drawing->surface.sprites->count) {
             drawing->objects.last_q16 = miga80_animation_time(drawing->animation);
             if (drawing->objects.frames == 1U) {
@@ -658,6 +688,9 @@ int miga80_host_drawing_sprites(struct miga80_host_drawing *drawing, int animate
     return 1;
 }
 
+void miga80_host_video_stats(struct miga80_host_drawing *drawing,
+    struct miga80_video_stats *stats) { *stats = drawing->video; }
+
 void miga80_host_object_stats(struct miga80_host_drawing *drawing,
     struct miga80_object_stats *stats) { *stats = drawing->objects; }
 
@@ -729,6 +762,8 @@ struct miga80_host_drawing *miga80_host_drawing_create(
     if (drawing == NULL) {
         return NULL;
     }
+    drawing->video.fmode = drawing->video.ddf_start = drawing->video.ddf_stop = 0xffffU;
+    drawing->video.dma_always = drawing->video.intena_always = 0xffffU;
     drawing->backend = MIGA80_C2P_DEFAULT;
     drawing->screen = screen;
     drawing->ast = ast;

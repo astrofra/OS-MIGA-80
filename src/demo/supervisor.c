@@ -125,6 +125,9 @@ int miga80_supervise_generated(
             const UWORD key = message->Code;
 
             ReplyMsg((struct Message *)message);
+            if (message_class == IDCMP_MOUSEBUTTONS || message_class == IDCMP_MOUSEMOVE) {
+                ++observation->mouse_messages;
+            }
             if (message_class == IDCMP_RAWKEY) {
                 if (key == (ESCAPE_KEY | 0x80U)) {
                     *escape_held = 0;

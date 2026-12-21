@@ -59,7 +59,9 @@ reste à faire.
 | Démo complète, avant passage du filaire en PLANAR (`c47877f`) | 208 | 60,82 s | 3,42 |
 | Démo complète 0.3.0, 27 billes en PIXEL | 247 | 60,75 s | 4,07 |
 | Démo complète 0.4.0, 64 billes en OBJECTS | 479 | 60,71 s | 7,89 |
-| Séquence des 64 billes seule, du premier au dernier affichage | 278 | 22,44 s | 12,35 |
+| Séquence des 64 billes seule en 0.4.0 | 278 | 22,44 s | 12,35 |
+| Démo complète 0.4.1, souris suspendue | 479 | 60,81 s | 7,88 |
+| Séquence des 64 billes seule en 0.4.1 | 278 | 22,44 s | 12,35 |
 
 Pour la séquence seule, les 278 affichages délimitent 277 intervalles.
 Le rapport mesure le temps entre le premier et le dernier, y compris le
@@ -76,6 +78,45 @@ Le test des carrés change uniquement `layer()`. Il inclut l’effacement,
 les calculs, le tracé, la conversion éventuelle et `flip()`. Le test
 PLANAR compte 5 252 tracés au blitter et aucune conversion. Le test PIXEL
 convertit 47 fois le tampon de 256 × 256 pixels, à environ 50 ms par image.
+
+### AGA, DMA et interruptions en 0.4.1
+
+Au premier affichage confirmé, la liste Copper active programme
+`FMODE=$0003`, `DDFSTRT=$0038` et `DDFSTOP=$00B8`. L’AGA lit donc les
+bitplanes par groupes de huit octets sur un bus de 32 bits en double CAS.
+Le [registre FMODE](https://shanson.com/spencer/Amiga-AA-Chipset.pdf#page=24)
+règle les lectures des bitplanes et des sprites matériels. Le blitter
+travaille par mots de 16 bits.
+
+Le moteur réserve le blitter avec `OwnBlitter()` et attend sa disponibilité
+avec `WaitBlit()`. Il active `BLITHOG` pour donner au blitter la priorité
+sur le CPU dans les créneaux libres du bus Chip. Il attend la fin du
+dernier blit, restaure les bits modifiés et rend le blitter après chaque
+lot de 16 commandes au plus. Les billes utilisent les quatre canaux du
+blitter avec le minterme `$CA`. A fournit le masque, B le dessin, C le
+contenu de PF1 et D le résultat. Un effacement demande seulement D.
+
+Sur les 2 107 entrées de lot de la démo complète, le rapport donne les
+masques suivants. Les mesures indiquent les autorisations au moment du
+relevé. Elles ne comptent ni les transferts ni les interruptions reçues.
+
+| Registre | Masque | Interprétation |
+| --- | --- | --- |
+| `DMACONR`, bits présents à chaque relevé | `$07D0` | DMA maître, bitplanes, Copper, blitter, BLITHOG et autorisation disque |
+| `DMACONR`, union des relevés | `$07DF` | Les quatre voies Paula ont aussi été activées. Le DMA des sprites matériels est resté désactivé aux points de mesure. |
+| `INTENAR`, bits présents à chaque relevé | `$602C` | Autorisation générale, EXTER, VERTB, PORTS et SOFTINT |
+
+Le programme reste sous AmigaOS. `Forbid()` suspend le changement de tâche
+pendant le lot. La musique dépend du timer CIA-B, les échanges de tampons
+des messages de graphics.library et Échap du clavier géré par le système.
+
+Chaque programme compilé masque le pointeur et suspend les événements
+souris de sa fenêtre. Au démarrage sur la disquette, MIGA-80 est seul à
+l’écran et peut aussi couper le DMA des sprites matériels. Les billes
+restent visibles puisqu’elles sont dessinées dans PF1. Après une fin
+normale, un arrêt par Échap ou une erreur contrôlée, le moteur rétablit
+la souris. Cette modification n’apporte pas de gain de cadence mesurable
+sur la séquence des billes dans FS-UAE.
 
 ### Coût du dessin de 27 billes
 
