@@ -5,6 +5,7 @@ planar_lines=19
 rounds=4
 pixel_pf1=pass
 planar_pf2=pass
+pf2_persistence=pass
 objects_masked=pass
 copper_palette_banks=pass
 copper_palette_rgb=pass

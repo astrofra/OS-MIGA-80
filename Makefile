@@ -711,12 +711,12 @@ DRAWING_TEST_HEADER := build/generated/drawing_test_data.h
 DRAWING_TEST_SOURCES := tests/host/drawing/main.c tests/host/drawing/triangles.c \
         tests/host/drawing/sprites.c src/graphics/sprites.c src/graphics/drawing.c src/graphics/triangle.c
 
-$(DRAWING_TEST_PROGRAM): $(DRAWING_TEST_SOURCES) \
+$(DRAWING_TEST_PROGRAM): $(DRAWING_TEST_SOURCES) $(FONT4X8_GENERATED_HEADER) \
         src/graphics/drawing.h src/graphics/sprites.h $(COMPILER_SOURCES) $(COMPILER_HEADERS) \
         $(COMPILER_ENCODER_SOURCE) $(COMPILER_ENCODER_HEADER) compiler/abi/runtime.h Makefile
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(PROJECT_CPPFLAGS) $(COMPILER_CPPFLAGS) $(HOST_CFLAGS) \
-		-fsanitize=address,undefined $(DRAWING_TEST_SOURCES) \
+		-I$(FONT4X8_GENERATED_DIR) -fsanitize=address,undefined $(DRAWING_TEST_SOURCES) \
 		$(COMPILER_SOURCES) -o $@
 
 $(DRAWING_TEST_HEADER): $(DRAWING_TEST_PROGRAM) $(MIGA68K_TEST_PROGRAM) \

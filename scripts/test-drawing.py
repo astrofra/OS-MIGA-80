@@ -15,7 +15,8 @@ def check_fixture(host, runner, cc, assembler, objcopy, root, name):
     out.mkdir(parents=True, exist_ok=True)
     fixture = root / f'tests/runtime/{name}.lua'
     handlers = ((4, 3), (36, 1), (40, 3), (44, 2), (64, 1), (68, 0), (72, 2), (76, 2),
-                (112, 2), (116, 3), (120, 2), (124, 2), (128, 2), (132, 2), (136, 3))
+                (104, 3), (108, 1), (112, 2), (116, 3), (120, 2), (124, 2),
+                (128, 2), (132, 2), (136, 3))
     report = run(host, str(fixture), str(out), capture_output=True).stdout
     values = dict(line.split('=') for line in report.splitlines())
     print(report, end='', flush=True)
@@ -42,8 +43,11 @@ def check_fixture(host, runner, cc, assembler, objcopy, root, name):
         binary = out / f'mode{mode}-assembly.bin'
         run(assembler, '-m68020', str(out / f'mode{mode}.s'), '-o', str(obj))
         run(objcopy, '-O', 'binary', '-j', '.text', str(obj), str(binary))
+        # GNU appends the single length-prefixed glyph to .text. The direct
+        # encoder resolves the same resource ID through the owner's AST pool.
+        pool = b'\x00\x00\x00\x01A\x00\x00\x00' if name == 'sprites' else b''
         # O0 textual emission omits fallthrough jumps; its direct encoder does not.
-        if mode != 0 and native.read_bytes() != binary.read_bytes():
+        if mode != 0 and native.read_bytes() + pool != binary.read_bytes():
             raise RuntimeError(f'mode {mode}: native/GNU bytes differ')
         for variant, code in (('direct', native), ('gnu', binary)):
             image = out / f'mode{mode}-{variant}-runtime.bin'
@@ -66,6 +70,7 @@ def main():
                       '#define DRAW_TEST_LINES '+values['planar_lines']+'U\n' +
                       '#define DRAW_SPRITE_PIXEL UINT32_C(0x'+sprites['pixel']+')\n' +
                       '#define DRAW_SPRITE_PLANAR UINT32_C(0x'+sprites['planar']+')\n' +
+                      '#define DRAW_SPRITE_LINES '+sprites['planar_lines']+'U\n' +
                       'static const char draw_test_source[] =\n'+source+';\n' +
                       'static const char draw_sprite_source[] =\n'+sprite_source+';\n')
     print('PASS  CPU pixels, masked BOBs, clipping, O0/O1/guarded graphics ABI and call order', flush=True)

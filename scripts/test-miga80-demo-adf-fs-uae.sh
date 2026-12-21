@@ -303,7 +303,10 @@ if int(amiga["blitter_batches"]):
           f"DMACON always=${always:04x} seen=${seen:04x}, INTENA always=${interrupts:04x}, mouse restored")
 frames, seconds = int(amiga["frames"]), int(amiga["elapsed_q16"]) / 65536
 lines, conversions = int(amiga["planar_lines"]), int(amiga["c2p_calls"])
+copies, discards = int(amiga["pf2_copies"]), int(amiga["pf2_discards"])
 if mode == "ORBYS":
+    # Only the mountain background and its replacement need both bitmaps.
+    assert copies == 2 and discards > 0, amiga
     assert 3000 <= int(amiga["music_ticks"]) < 3120, amiga
     assert frames >= 8 and 60.7 <= seconds < 62, amiga
     assert lines > 112 and 0 < conversions < frames and int(amiga["blitter_batches"]) > 0, amiga
@@ -318,8 +321,11 @@ else:
     assert 590 <= int(amiga["music_ticks"]) < 665, amiga
     if mode == "LINES-PLANAR":
         assert lines == 52 * frames and conversions == 0, amiga
+        assert copies == 0 and discards == frames - 1, amiga
     else:
         assert lines == 0 and conversions == frames, amiga
+        assert copies == discards == 0, amiga
+print(f"PASS  PF2 preservation copies={copies}, full clears superseding a copy={discards}")
 print(f"PASS  {mode}, matching 68020 code, four Paula channels, {frames} frames "
       f"in {seconds:.2f} s ({frames/seconds:.2f} fps)")
 PY_ORBYS
@@ -341,6 +347,10 @@ p = pathlib.Path(sys.argv[1])
 s = p.read_text()
 values = dict(line.split('=', 1) for line in s.splitlines())
 assert int(values.get('frames', '0')) >= 2, s
+pixel = sys.argv[3] in ('CUBEPIXELTEST', 'SOLIDPIXELTEST')
+assert int(values["pf2_copies"]) == 0, s
+assert int(values["pf2_discards"]) == (0 if pixel else int(values["frames"]) - 1), s
+print(f"PASS  {values['frames']} frames, zero PF2 copies, {values['pf2_discards']} superseded copies")
 assert 10 * 65536 <= int(values.get('elapsed_q16', '0')) < 11 * 65536, s
 if sys.argv[3] in ('SOLIDTEST', 'SOLIDPIXELTEST'):
     assert 490 <= int(values['music_ticks']) <= 550, s
@@ -366,7 +376,8 @@ if sys.argv[3] in ('CUBEPIXELTEST', 'SOLIDPIXELTEST'):
         'fast_kib': int(sys.argv[5]), 'chip_kib': 2048, 'accuracy': 1, 'model': 'A1200 PAL'
     }, indent=2) + '\n')
 p.write_text(''.join(line + '\n' for line in s.splitlines()
-                     if not line.startswith(('frames=', 'elapsed_q16=', 'c2p_backend=', 'sample0_', 'sample1_', 'music_'))))
+                     if not line.startswith(('frames=', 'pf2_copies=', 'pf2_discards=', 'elapsed_q16=',
+                                             'c2p_backend=', 'sample0_', 'sample1_', 'music_'))))
 PY_CHECK
 fi
 if ! /usr/bin/diff -u "$MIGA80_EXPECTED" "$MIGA80_REPORT"; then

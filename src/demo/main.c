@@ -503,6 +503,10 @@ static int write_run_report(const char *path, const struct Miga80SourceViewMetri
             write_decimal(output, last_animation_elapsed) &&
             write_text(output, "\nplanar_lines=") &&
             write_decimal(output, last_planar_lines) &&
+            write_text(output, "\npf2_copies=") &&
+            write_decimal(output, last_video.pf2_copies) &&
+            write_text(output, "\npf2_discards=") &&
+            write_decimal(output, last_video.pf2_discards) &&
             write_text(output, "\nc2p_calls=") &&
             write_decimal(output, last_c2p.calls) &&
             write_text(output, "\nc2p_ticks=") &&
@@ -3011,9 +3015,10 @@ static int run_graphics_regression(struct Screen *screen, uint8_t *chunky)
                            DEMO_RAWKEY_F5, 0U) != 0 || state != DEMO_STATE_RESULT ||
             last_framebuffer_checksum != (objects ? DRAW_SPRITE_PIXEL : DRAW_TEST_PIXEL) ||
             last_planar_checksum != (objects ? DRAW_SPRITE_PLANAR : DRAW_TEST_PLANAR) ||
-            last_planar_lines != (objects ? 0U : DRAW_TEST_LINES) || !last_graphics_readback ||
+            last_planar_lines != (objects ? DRAW_SPRITE_LINES : DRAW_TEST_LINES) || !last_graphics_readback ||
             !last_mouse.muted || !last_mouse.restored ||
-            (objects && (last_animation_frames != 6U || last_objects.frames != 5U ||
+            (objects && (last_animation_frames != 12U || last_objects.frames != 5U ||
+                last_video.pf2_copies != 5U || last_video.pf2_discards != 1U ||
                 last_objects.conversions != 2U || last_c2p.calls != 3U)) ||
             last_runtime.fault_code != 0U) {
             return 0;
@@ -3055,7 +3060,7 @@ static int write_graphics_report(const char *path, int passed)
         write_text(output, "\nplanar_checksum=") && write_hex32(output, last_planar_checksum) &&
         write_text(output, "\nplanar_lines=") && write_decimal(output, last_planar_lines) &&
         (passed ? write_text(output,
-            "\nrounds=4\npixel_pf1=pass\nplanar_pf2=pass\nobjects_masked=pass\n"
+            "\nrounds=4\npixel_pf1=pass\nplanar_pf2=pass\npf2_persistence=pass\nobjects_masked=pass\n"
             "copper_palette_banks=pass\ncopper_palette_rgb=pass\n"
             "direct_blitter=pass\nclipping_octants_erase=pass\n"
             "source_return=pass\nctrl_q_exit=pass\nresources_released=pass\n"
@@ -3378,6 +3383,12 @@ static int run_cube_regression(struct Screen *screen, uint8_t *chunky,
                 last_planar_checksum != UINT32_C(0xefb69dc5))) ||
             last_animation_elapsed < 10U * 65536U || last_animation_elapsed >= 11U * 65536U ||
             !verify_display_palette()) { goto done; }
+        if (last_video.pf2_copies != 0U ||
+            last_video.pf2_discards != (pixel ? 0U : last_animation_frames - 1U) ||
+            (!pixel && last_c2p.calls != 0U)) {
+            workflow_failure = "cube_pf2_preservation";
+            goto done;
+        }
         if (pixel && (last_c2p.calls != last_animation_frames ||
             last_c2p.frequency == 0U || last_c2p.minimum == 0U)) { goto done; }
         if (solid && (last_music.starts != 1U || last_music.ticks < 490U || last_music.ticks > 550U ||
@@ -3437,6 +3448,8 @@ static int write_cube_report(const char *path, int success, int pixel, int solid
     }
     written = written &&
         write_text(output, "frames=") && write_decimal(output, last_animation_frames) &&
+        write_text(output, "\npf2_copies=") && write_decimal(output, last_video.pf2_copies) &&
+        write_text(output, "\npf2_discards=") && write_decimal(output, last_video.pf2_discards) &&
         write_text(output, "\nelapsed_q16=") && write_decimal(output, last_animation_elapsed) &&
         (success ? (write_text(output, "\nlua_native=pass\ndouble_buffer=pass\n") &&
             write_text(output, pixel

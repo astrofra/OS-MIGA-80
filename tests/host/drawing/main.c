@@ -6,6 +6,7 @@
 
 #include "graphics/drawing.h"
 #include "graphics/sprites.h"
+#include "font4x8_data.h"
 #include "compiler/backend_m68k/backend.h"
 #include "compiler/backend_m68k/encoder.h"
 
@@ -80,6 +81,31 @@ static int oracle_tri(void *context, uint32_t x0, uint32_t y0, uint32_t x1,
 static struct miga80_sprites sheet;
 static uint8_t displayed[65536];
 static unsigned int frame_count;
+static const struct miga80_ast_function *fixture;
+
+/* The persistence fixture starts a fresh frame with a single PLANAR glyph.
+ * Derive its expected pixels from the font independently of the Amiga owner. */
+static int oracle_glyph(void *context, uint32_t resource, uint32_t x,
+                        uint32_t y, uint32_t color)
+{
+    const uint8_t *text = miga80_pool_entry_bytes(&fixture->pool, resource);
+    const uint8_t *glyph;
+    unsigned int row, column;
+    assert(surface.layer == MIGA80_LAYER_PLANAR && text != NULL &&
+           fixture->pool.entries[resource].length == 1U &&
+           *text >= MIGA80_FONT4X8_FIRST && *text <= MIGA80_FONT4X8_LAST);
+    trace_value(104U); trace_value(resource); trace_value(x); trace_value(y);
+    trace_value(108U); trace_value(color);
+    glyph = miga80_font4x8_ascii[*text - MIGA80_FONT4X8_FIRST];
+    for (row = 0U; row < MIGA80_FONT4X8_HEIGHT; ++row) {
+        for (column = 0U; column < MIGA80_FONT4X8_WIDTH; ++column) {
+            if (glyph[row] & (8U >> column)) {
+                miga80_draw_pset(context, x + column, y + row, color);
+            }
+        }
+    }
+    return 1;
+}
 
 static int oracle_cls(void *context, uint32_t color)
 {
@@ -343,7 +369,7 @@ int main(int argc, char **argv)
         .context = &surface, .pset = oracle_pset, .layer = oracle_layer,
         .line = oracle_line, .tri = oracle_tri, .cls = oracle_cls, .flip = oracle_flip,
         .sget = oracle_sget, .sset = oracle_sset, .pal = oracle_pal,
-        .palt = oracle_palt, .spr = oracle_spr
+        .palt = oracle_palt, .spr = oracle_spr, .print = oracle_glyph
     };
     uint8_t code[4096];
     char source[4097];
@@ -364,6 +390,7 @@ int main(int argc, char **argv)
     size = fread(source, 1U, sizeof(source)-1U, input);
     assert(!ferror(input) && fclose(input) == 0);
     source[size] = '\0';
+    fixture = &ast;
     if (!miga80_parse_function(source, size, &ast, &diagnostic) ||
         !miga80_lower_function(&ast, &ir, &diagnostic) ||
         !miga80_build_value_ir(&ir, &value, &diagnostic) ||

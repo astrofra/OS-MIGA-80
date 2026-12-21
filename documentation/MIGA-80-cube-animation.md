@@ -79,9 +79,16 @@ PIXEL conserve son tampon chunky CPU. Chaque tampon vidéo suit les
 modifications de PF1 et les zones occupées par les sprites. Le moteur
 convertit les pixels modifiés avant la publication et restaure les pixels
 recouverts par d’anciens sprites. Après `cls(0)` sur PIXEL, le blitter
-peut effacer PF1 directement. Un dessin PLANAR modifié est recopié sur
-l’autre tampon après l’échange. Il reste visible jusqu’au prochain dessin
-ou effacement. La liste OBJECTS est renouvelée à chaque `flip()`.
+peut effacer PF1 directement. La liste OBJECTS est renouvelée à chaque
+`flip()`.
+
+Depuis la 0.4.2, le moteur attend de savoir si le prochain dessin aura
+besoin du contenu de PF2. Un tracé partiel ou un échange sans dessin
+PLANAR récupère le dernier fond affiché si le tampon caché est en retard.
+Un `cls()` sur PLANAR remplace directement les quatre plans. Les deux cubes
+PLANAR évitent donc la relecture et la réécriture de 32 Kio à chaque image.
+Les compteurs `pf2_copies` et `pf2_discards` permettent de vérifier ce
+comportement dans les rapports FS-UAE.
 
 Le propriétaire appelle `ChangeScreenBuffer` et attend **les deux** messages
 `dbi_SafeMessage` et `dbi_DispMessage` avant réutilisation ou libération. Le

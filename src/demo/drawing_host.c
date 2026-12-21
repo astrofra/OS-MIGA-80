@@ -28,16 +28,21 @@ extern struct Device *TimerBase; /* held by the animation owner */
 static volatile struct Custom *const draw_custom =
     (volatile struct Custom *)0xdff000UL;
 
+enum draw_kind { DRAW_LINE, DRAW_PIXEL, DRAW_CLEAR, DRAW_TRIANGLE };
+
 struct draw_command {
     struct miga80_draw_line line;
     struct miga80_draw_triangle triangle;
-    UWORD pixel;
+    enum draw_kind kind;
 };
 
 struct pf1_buffer {
     unsigned int left, top, right, bottom; /* half-open, x measured in words */
     int stale;
 };
+
+/* Relative to the two alternating animation bitmaps. Both start cleared. */
+enum pf2_back_state { PF2_SYNCED, PF2_MODIFIED, PF2_STALE };
 
 struct miga80_host_drawing {
     struct miga80_draw_surface surface;
@@ -62,10 +67,38 @@ struct miga80_host_drawing {
     struct Screen *screen;
     const struct miga80_ast_function *ast;
     ULONG response;
-    ULONG planar_dirty;
+    enum pf2_back_state pf2;
     struct miga80_draw_text text;
     ULONG palette[2U + 32U * 3U];
 };
+
+/* Only the owner touches PF2 state, with no DMA in flight and after both
+ * buffer replies. A PF1-only flip still needs the latest PLANAR artwork. */
+static void sync_planar_back(struct miga80_host_drawing *drawing)
+{
+    struct BitMap *front;
+    unsigned int plane;
+    if (drawing->pf2 != PF2_STALE) { return; }
+    front = miga80_animation_front(drawing->animation);
+    for (plane = 0U; plane < 4U; ++plane) {
+        CopyMem(front->Planes[plane * 2U + 1U], drawing->surface.planes[plane],
+                MIGA80_DRAW_PLANE_BYTES);
+    }
+    ++drawing->video.pf2_copies;
+    drawing->pf2 = PF2_SYNCED;
+}
+
+static void begin_planar_write(struct miga80_host_drawing *drawing, int full_clear)
+{
+    if (drawing->pf2 == PF2_STALE) {
+        if (full_clear) {
+            ++drawing->video.pf2_discards;
+        } else {
+            sync_planar_back(drawing);
+        }
+    }
+    drawing->pf2 = PF2_MODIFIED;
+}
 
 static ULONG expand_byte(ULONG value)
 {
@@ -139,9 +172,6 @@ static void draw_runtime_text(struct miga80_host_drawing *drawing,
     if (entry->type != MIGA80_TYPE_STRING || bytes == NULL) {
         return;
     }
-    if (text->layer == MIGA80_LAYER_PLANAR) {
-        drawing->planar_dirty = 1U;
-    }
     for (index = 0U; index < entry->length; ++index) {
         const uint8_t *glyph;
         unsigned int gy;
@@ -169,6 +199,9 @@ static void draw_runtime_text(struct miga80_host_drawing *drawing,
                                             (ULONG)x] = (UBYTE)text->color;
                     drawing->surface.pixel_written = 1U;
                 } else {
+                    if (drawing->pf2 != PF2_MODIFIED) {
+                        begin_planar_write(drawing, 0);
+                    }
                     miga80_draw_planar_pset(&drawing->surface, (uint32_t)x,
                                             (uint32_t)y, text->color);
                 }
@@ -381,14 +414,15 @@ void miga80_host_drawing_flush(struct miga80_host_drawing *drawing)
     if (drawing->count == 0U) {
         return;
     }
+    begin_planar_write(drawing, drawing->commands[0].kind == DRAW_CLEAR);
     saved_dma = begin_blits(drawing);
     for (index = 0U; index < drawing->count; ++index) {
         const struct draw_command *command = &drawing->commands[index];
-        if (command->pixel == 3U) {
+        if (command->kind == DRAW_TRIANGLE) {
             draw_hardware_triangle(drawing, &command->triangle);
-        } else if (command->pixel == 2U) {
+        } else if (command->kind == DRAW_CLEAR) {
             clear_hardware(drawing, command->line.color);
-        } else if (command->pixel != 0U) {
+        } else if (command->kind == DRAW_PIXEL) {
             wait_blitter();
             miga80_draw_planar_pset(&drawing->surface,
                 (uint32_t)command->line.x0, (uint32_t)command->line.y0,
@@ -418,11 +452,11 @@ static void command_ready(struct miga80_host_drawing *drawing)
 }
 
 static void submit_command(struct miga80_host_drawing *drawing,
-    const struct miga80_draw_line *line, UWORD pixel)
+    const struct miga80_draw_line *line, enum draw_kind kind)
 {
     struct draw_command *command = &drawing->commands[drawing->count];
     command->line = *line;
-    command->pixel = pixel;
+    command->kind = kind;
     command_ready(drawing);
 }
 
@@ -431,24 +465,21 @@ static void submit_triangle(void *owner, const struct miga80_draw_triangle *tria
     struct miga80_host_drawing *drawing = owner;
     struct draw_command *command = &drawing->commands[drawing->count];
     command->triangle = *triangle;
-    command->pixel = 3U;
-    drawing->planar_dirty = 1U;
+    command->kind = DRAW_TRIANGLE;
     command_ready(drawing);
 }
 
 static void submit_line(void *owner, const struct miga80_draw_line *line)
 {
     struct miga80_host_drawing *drawing = owner;
-    drawing->planar_dirty = 1U;
-    submit_command(drawing, line, 0U);
+    submit_command(drawing, line, DRAW_LINE);
 }
 
 static void submit_pixel(void *owner, uint32_t x, uint32_t y, uint32_t color)
 {
     struct miga80_host_drawing *drawing = owner;
     const struct miga80_draw_line line = {(int32_t)x, (int32_t)y, 0, 0, color};
-    drawing->planar_dirty = 1U;
-    submit_command(drawing, &line, 1U);
+    submit_command(drawing, &line, DRAW_PIXEL);
 }
 
 static void set_back_planes(struct miga80_host_drawing *drawing)
@@ -458,20 +489,6 @@ static void set_back_planes(struct miga80_host_drawing *drawing)
     for (plane = 0U; plane < 4U; ++plane) {
         drawing->surface.planes[plane] = bitmap->Planes[plane * 2U + 1U];
     }
-}
-
-static void preserve_planar_frame(struct miga80_host_drawing *drawing)
-{
-    struct BitMap *front;
-    unsigned int plane;
-
-    if (!drawing->planar_dirty) { return; }
-    front = miga80_animation_front(drawing->animation);
-    for (plane = 0U; plane < 4U; ++plane) {
-        CopyMem(front->Planes[plane * 2U + 1U], drawing->surface.planes[plane],
-                MIGA80_DRAW_PLANE_BYTES);
-    }
-    drawing->planar_dirty = 0U;
 }
 
 /* PF1 is shared by the chunky image and the transient objects. A back
@@ -557,6 +574,7 @@ static int service_drawing(void *data, ULONG signals)
         struct BitMap *bitmap = miga80_animation_back(drawing->animation);
         struct pf1_buffer *back = &drawing->pf1[miga80_animation_frames(drawing->animation) & 1U];
         miga80_host_drawing_flush(drawing);
+        sync_planar_back(drawing);
         if (drawing->surface.pixel_written) {
             drawing->pixel_present = drawing->surface.pixel_written != MIGA80_PIXEL_CLEARED;
             drawing->pf1[0].stale = drawing->pf1[1].stale = 1;
@@ -612,7 +630,9 @@ static int service_drawing(void *data, ULONG signals)
             }
         }
         set_back_planes(drawing);
-        preserve_planar_frame(drawing);
+        /* Defer preservation until a partial write or the next flip.
+         * A full clear can replace the old image without ever reading it. */
+        if (drawing->pf2 == PF2_MODIFIED) { drawing->pf2 = PF2_STALE; }
         drawing->pending = 0U;
     }
     return 1;
@@ -622,8 +642,7 @@ static void submit_clear(void *owner, uint32_t color)
 {
     struct miga80_host_drawing *drawing = owner;
     const struct miga80_draw_line line = {0, 0, 0, 0, color};
-    drawing->planar_dirty = 1U;
-    submit_command(drawing, &line, 2U);
+    submit_command(drawing, &line, DRAW_CLEAR);
 }
 
 static void submit_flip(void *owner)

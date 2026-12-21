@@ -113,6 +113,28 @@ batch. A nonempty PIXEL image is restored by C2P when stale or covered by
 old objects. A PIXEL clear to zero invalidates both buffers and lets the
 blitter clear them on their next use. Unchanged PLANAR artwork persists.
 
+## PLANAR persistence across flips
+
+The two animation bitmaps start with identical, cleared PF2 planes. After
+both display and safe-buffer replies, the drawing owner marks the newly
+hidden PF2 stale if the published image changed. The next operation decides
+whether it needs the displayed image.
+
+| First operation on a stale PF2 | Owner action |
+| --- | --- |
+| PLANAR `cls(color)` | Write all four planes directly, including for nonzero colors. |
+| PLANAR pixel, line, triangle or visible text | Copy the displayed PF2 once before the first partial write. |
+| `flip()` with no PLANAR changes | Copy once before requesting the swap, even for an empty frame or a PF1-only change. |
+
+After a copy with no new drawing, both bitmaps are current. Subsequent
+PF1-only flips leave PF2 alone. A full redraw saves a 32 KiB read and a
+32 KiB write. No Lua calls or extra buffers are required.
+
+In the animation report, `pf2_copies` counts front-to-back synchronizations
+and `pf2_discards` counts pending copies superseded by a full clear.
+The first clear starts from two equal bitmaps. Returning to the editor
+retains the last displayed image separately from these counters.
+
 ## Hosted AGA palette
 
 Both playfields use the Workbench Sunset palette: PF1 selects registers 0–15,
@@ -221,8 +243,11 @@ O1 encodings are also byte-identical; O0's textual emitter omits fallthrough
 jumps that the direct baseline retains, so their comparison is semantic.
 
 The AGA `GRAPHICSTEST` first runs [the sprite fixture](../tests/runtime/sprites.lua)
-through F5. Its six frames exercise mixed PIXEL content, an empty frame,
-reused back buffers, clipping, palette changes, overlap and mirroring. The
+through F5. The first six frames exercise two nonzero PLANAR clears, then
+one pixel, triangle, line and text draw on successive stale buffers.
+The next six frames exercise mixed PIXEL content, an empty frame, reused
+back buffers, clipping, palette changes, overlap and mirroring. The owner
+must observe five PF2 copies and one superseded copy. The
 final screen covers the full coordinate range so stale objects anywhere in
 PF1 would change the reference checksum. It then runs the line and triangle
 fixture three times through F5, compares

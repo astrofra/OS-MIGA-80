@@ -1,6 +1,8 @@
 function main(): void
 local i:i32=0; local mirrored:bool=true
-layer(PLANAR); pset(44,55,8)
+layer(PLANAR); cls(5); flip(); cls(6); flip()
+pset(44,55,8); flip(); tri(9,8,31,8,9,20,3); flip()
+line(9,31,40,31,11); flip(); print("A",42,20,15); flip()
 layer(PIXEL); pset(18,9,13)
 sset(0,0,9); sset(1,1,7); sset(15,15,12)
 sset(7,7,5); sset(127,127,11)
