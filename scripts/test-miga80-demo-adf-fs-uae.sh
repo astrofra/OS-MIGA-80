@@ -133,6 +133,11 @@ case "$MIGA80_MODE" in
       >"$MIGA80_TEST_STARTUP"
     python3 "$MIGA80_PROJECT_ROOT/scripts/prepare-browser-test.py" "$MIGA80_RUN_ADF"
     ;;
+  ORBYS)
+    # Keep the autoboot command, redirect only its report to the test copy.
+    xdftool "$MIGA80_RUN_ADF" type S/Startup-Sequence |
+      sed 's@RAM:MIGA80-BOOTED.TXT@SYS:BOOTED.TXT@' >"$MIGA80_TEST_STARTUP"
+    ;;
   SOLIDTEST|SOLIDPIXELTEST)
     MIGA80_SOLID_FILE=cube-solid.lua
     if [ "$MIGA80_MODE" = SOLIDPIXELTEST ]; then MIGA80_SOLID_FILE=cube-solid-chunky.lua; fi
@@ -232,8 +237,8 @@ for ((second = 0; second < MIGA80_TIMEOUT_SECONDS; ++second)); do
            /usr/bin/grep -Eq '^result=(pass|fail)$'; then
         break
       fi
-    elif [ "$MIGA80_MODE" = AUTORUN ] || [ "$MIGA80_MODE" = AUTORUN_DIRECT ]; then
-      if /usr/bin/grep -q '^miga80_source_view_report=2$' \
+    elif [ "$MIGA80_MODE" = AUTORUN ] || [ "$MIGA80_MODE" = AUTORUN_DIRECT ] || [ "$MIGA80_MODE" = ORBYS ]; then
+      if /usr/bin/grep -Eq '^(miga80_source_view_report=2|result=fail)$' \
            "$MIGA80_CANDIDATE_REPORT" &&
          /usr/bin/tail -n 1 "$MIGA80_CANDIDATE_REPORT" |
            /usr/bin/grep -Eq '^result=(pass|fail)$'; then
@@ -256,6 +261,34 @@ if ! xdftool "$MIGA80_RUN_ADF" read BOOTED.TXT "$MIGA80_REPORT" \
     "$MIGA80_TIMEOUT_SECONDS" >&2
   printf 'FS-UAE log: %s\n' "$MIGA80_RUN_DIR/fs-uae-output.txt" >&2
   exit 1
+fi
+
+if [ "$MIGA80_MODE" = ORBYS ]; then
+  /bin/cp "$MIGA80_REPORT" "$MIGA80_PROJECT_ROOT/build/reports/orbys-fs-uae.txt"
+  python3 - "$MIGA80_REPORT" "$MIGA80_EXPECTED" <<'PY_ORBYS'
+from pathlib import Path
+import sys
+
+def report(path):
+    return dict(line.split("=", 1) for line in Path(path).read_text().splitlines())
+
+amiga, host = map(report, sys.argv[1:])
+assert amiga.get("result") == "pass" and amiga.get("miga80_source_view_report") == "2", amiga
+for field in ("native_execution", "runtime_stack_guards", "compiler_stack_restore"):
+    assert amiga[field] == "pass", amiga
+for field in ("source_bytes", "ir_instructions", "ir_blocks", "value_instructions"):
+    assert amiga[field] == host[field], amiga
+for field in ("encoded_bytes", "encoded_checksum"):
+    assert amiga[field] == host["o1_" + field], amiga
+assert amiga["runtime_fault"] == "0" and int(amiga["execution_budget_remaining"]) > 0, amiga
+assert amiga["music_starts"] == "1" and amiga["music_dma_seen"] == "15", amiga
+assert 3000 <= int(amiga["music_ticks"]) < 3120, amiga
+frames, seconds = int(amiga["frames"]), int(amiga["elapsed_q16"]) / 65536
+assert frames >= 8 and 60.7 <= seconds < 62, amiga
+print(f"PASS  Orbys, matching 68020 code, four Paula channels, {frames} frames "
+      f"in {seconds:.2f} s ({frames/seconds:.2f} fps)")
+PY_ORBYS
+  exit 0
 fi
 
 if [ "$MIGA80_MODE" = CUBETEST ] || [ "$MIGA80_MODE" = CUBEPIXELTEST ] || [ "$MIGA80_MODE" = SOLIDTEST ] || [ "$MIGA80_MODE" = SOLIDPIXELTEST ]; then

@@ -1,16 +1,17 @@
 # File selector and reference preview
 
 The reference disk is `release/miga80-<version>.adf`, a bootable 880 KiB OFS preview.
-`gmake release` packages all `assets/demo/*.lua` into `SYS:demos`; the current
-four are Mandelbrot, both-playfield drawing, the blitter cube and the chunky
-cube. `release/` is intentionally tracked, and `clean` does not remove it.
+`gmake release` packages all `assets/demo/*.lua` into `SYS:demos`. The current
+selection includes Mandelbrot, a two-layer example, four cube variants,
+the color response study and Orbys. `release/` is intentionally tracked,
+and `clean` does not remove it.
 The previous source-view/cube disks in `build/distribution/` remain test and
 autoboot variants. Adding a new demo asset includes it on the next release
 build without changing a hardcoded GUI catalog.
 
-The boot script uses `SYS:` and opens the selector immediately. A single click
+The boot script uses `SYS:` and opens the selector after the intro. A single click
 selects, a double-click loads, and Return / OPEN also loads. Loading only
-changes the read-only source view; F5 remains the explicit compile/run action.
+changes the document in the editor. F5 compiles and runs the current text.
 Ctrl+O and the source header's OPEN button reopen the last directory. ESC / CANCEL
 preserves the previous source, ESC also returns from results and stops native
 execution, and CTRL-Q exits. The browser supports folder navigation, SYS:,
@@ -63,7 +64,7 @@ Normal execution writes diagnostics to RAM only.
 RAM. Temporary fixtures exercise filtering, nested/empty folders, multiple
 pages, missing files, oversized sources and malformed source text. The target
 regression uses the same input dispatcher as real IDCMP, including real DOS
-scanning and Intuition double-click timing. It checks all six demo loads,
+scanning and Intuition double-click timing. It checks all eight demo loads,
 single-click isolation, different-row click isolation, Ctrl+O and mouse reopening,
 F5 execution of the loaded layers demo, ESC return, cancellation, CTRL-Q,
 readback, repeated scans without memory growth, and hosted cleanup.

@@ -1525,6 +1525,29 @@ release-boot-fs-uae: $(MIGA80_RELEASE_ADF) $(MIGA80_RELEASE_MANIFEST)
 	MIGA80_FS_UAE_TIMEOUT_SECONDS=60 $(MIGA80_DEMO_ADF_TESTER) $< \
 		tests/smoke/source-view-adf/browse-ready-expected.txt BROWSE
 
+ORBYS_ADF := $(DISTRIBUTION_DIR)/miga80-orbys.adf
+ORBYS_REPORT := $(REPORT_DIR)/orbys-host.txt
+.PHONY: orbys-test orbys-adf orbys-fs-uae
+check: orbys-test
+orbys-test: $(COMPILER_ENCODER_TEST_PROGRAM) assets/demo/orbys.lua
+	@mkdir -p $(REPORT_DIR) $(HOST_BUILD_DIR)/orbys
+	$< --guarded assets/demo/orbys.lua $(HOST_BUILD_DIR)/orbys/main.bin \
+		$(HOST_BUILD_DIR)/orbys/main.s >$(ORBYS_REPORT)
+	@cat $(ORBYS_REPORT)
+
+orbys-adf: $(ORBYS_ADF)
+$(ORBYS_ADF): $(MIGA80_RELEASE_ADF) assets/demo/Startup-Orbys
+	@mkdir -p $(dir $@)
+	cp $< $@.tmp.adf
+	xdftool -f $@.tmp.adf delete S/Startup-Sequence + \
+		write assets/demo/Startup-Orbys S/Startup-Sequence
+	xdfscan $@.tmp.adf
+	mv $@.tmp.adf $@
+
+orbys-fs-uae: $(ORBYS_ADF) orbys-test
+	MIGA80_FS_UAE_TIMEOUT_SECONDS=210 $(MIGA80_DEMO_ADF_TESTER) $< \
+		$(ORBYS_REPORT) ORBYS
+
 $(BOOT_LOGO_HEADER): works/logo.png scripts/generate-boot-logo.py
 	$(PYTHON) scripts/generate-boot-logo.py $< $@
 

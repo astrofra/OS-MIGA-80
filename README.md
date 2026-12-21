@@ -3,8 +3,9 @@
 Fantasy OS for the Amiga 1200
 
 The reference distribution is the versioned `release/miga80-<version>.adf`, a
-bootable development preview containing all six Lua demos in `SYS:demos`.
-Startup shows the centered project logo with a brief glitch effect and an
+bootable development preview containing eight Lua demos in `SYS:demos`.
+The floppy opens a black screen as soon as its boot block runs.
+Startup shows the centered project logo with an RGB accent, a brief glitch and an
 original “A–MI–GA” jingle synthesized on the 68000 and played through Paula.
 ESC skips the intro. See [boot intro and tests](documentation/MIGA-80-boot-intro.md).
 Its graphical selector supports mouse selection, double-click loading, folder
@@ -17,6 +18,13 @@ scroll rather than being rejected. The planned HIRES editor is not implemented
 yet. Build with `gmake release`; validate with
 `gmake release-fs-uae`. The ADF and payload manifest are kept in `release/`
 for version control. See [distribution instructions](release/README.md).
+
+Double-click **orbys.lua** and press **F5** for a one-minute Lua study of
+[Orbys by POD](https://www.pouet.net/prod.php?which=66974). It uses the
+bundled MOD to cue a rotating lattice of spheres and a spiral tunnel.
+`gmake orbys-adf` builds a separate autoboot copy in
+`build/distribution/miga80-orbys.adf`. Press ESC to stop and F5 to replay.
+
 The [solid cube demos](documentation/MIGA-80-solid-cube.md) add flat face lighting,
 direct blitter area fill and a chunky ASM span filler. Both now play the supplied
 ProTracker module through Paula and CIA interrupts; see the [Lua music API](documentation/MIGA-80-mod-playback.md).

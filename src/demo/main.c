@@ -488,7 +488,29 @@ static int append_stack_restore_report(const char *path)
         }
         return 0;
     }
-    success = write_text(output,
+    success = 1;
+    if (last_animation_frames != 0U) {
+        success = write_text(output, "frames=") &&
+            write_decimal(output, last_animation_frames) &&
+            write_text(output, "\nelapsed_q16=") &&
+            write_decimal(output, last_animation_elapsed) &&
+            write_text(output, "\nplanar_lines=") &&
+            write_decimal(output, last_planar_lines) &&
+            write_text(output, "\nc2p_calls=") &&
+            write_decimal(output, last_c2p.calls) &&
+            write_text(output, "\nc2p_ticks=") &&
+            write_decimal(output, last_c2p.ticks) &&
+            write_text(output, "\neclock_hz=") &&
+            write_decimal(output, last_c2p.frequency) &&
+            write_text(output, "\nmusic_starts=") &&
+            write_decimal(output, last_music.starts) &&
+            write_text(output, "\nmusic_ticks=") &&
+            write_decimal(output, last_music.ticks) &&
+            write_text(output, "\nmusic_dma_seen=") &&
+            write_decimal(output, last_music.dma_seen) &&
+            write_text(output, "\n");
+    }
+    success = success && write_text(output,
                          "compiler_stack_restore=pass\n"
                          "result=pass\n");
     if (!Close(output)) {
@@ -1159,6 +1181,23 @@ static void editor_remember_render(const char *title, size_t cursor_line,
     editor_damage = EDITOR_DAMAGE_NONE;
 }
 
+/* AUTORUN uses the same long-document viewport at startup and while compiling. */
+static int render_source_page(uint8_t *chunky, size_t size, const char *status,
+                              struct Miga80SourceViewMetrics *metrics)
+{
+    enum Miga80SourceViewStatus result = status != NULL
+        ? miga80_source_view_render_with_status(chunky, DEMO_SCREEN_WIDTH,
+              source_buffer, size, status, metrics)
+        : miga80_source_view_render(chunky, DEMO_SCREEN_WIDTH,
+              source_buffer, size, metrics);
+    if (result == MIGA80_SOURCE_VIEW_OK) { return 1; }
+    return miga80_source_view_render_editor(chunky, DEMO_SCREEN_WIDTH,
+        source_buffer, size, 0U, MIGA80_EDITOR_NO_ANCHOR, 0U, 0U,
+        "MIGA-80 / LUA SOURCE", status != NULL ? status :
+        "CTRL-S SAVE  SHIFT-CTRL-S SAVE AS  CTRL-O OPEN  F5 RUN",
+        metrics) == MIGA80_SOURCE_VIEW_OK;
+}
+
 static int show_source_status(struct Screen *screen, uint8_t *chunky,
                               const char *status)
 {
@@ -1269,9 +1308,8 @@ static int show_source_status(struct Screen *screen, uint8_t *chunky,
                            : editor_render_cache.source_lines);
         return 1;
     }
-    if (miga80_source_view_render_with_status(
-            chunky, DEMO_SCREEN_WIDTH, source_buffer, text_length(source_buffer),
-            status, &scratch) != MIGA80_SOURCE_VIEW_OK) { return 0; }
+    if (!render_source_page(chunky, text_length(source_buffer), status,
+                            &scratch)) { return 0; }
     if (interactive_source_path != NULL) {
         draw_interactive_title(chunky);
         return publish_ui(screen, chunky);
@@ -2523,6 +2561,11 @@ static int browser_find(const struct demo_ui *ui, const char *name)
 static int run_browser_regression(struct Screen *screen, uint8_t *chunky,
     const struct Miga80SourceViewMetrics *metrics)
 {
+    static const char *const demos[] = {
+        "color-responses.lua", "cube-chunky.lua", "cube-solid-chunky.lua",
+        "cube-solid.lua", "cube.lua", "default.lua", "layers.lua", "orbys.lua"
+    };
+    const int demo_count = (int)(sizeof(demos) / sizeof(demos[0]));
     struct demo_ui ui;
     int passed = 0, i, round;
     size_t saved_size = 0U;
@@ -2554,12 +2597,10 @@ static int run_browser_regression(struct Screen *screen, uint8_t *chunky,
     ui_event(&ui, screen, chunky, NULL, IDCMP_RAWKEY, (code), (qualifiers), \
              0, 0, 0U, 0U, (text), (length))
     BROWSER_CHECK("scan_demos", miga80_file_picker_scan(&ui.picker, "SYS:demos") &&
-        ui.picker.count == 6 && strcmp(ui.picker.entries[0].name, "cube-chunky.lua") == 0 &&
-        strcmp(ui.picker.entries[1].name, "cube-solid-chunky.lua") == 0 &&
-        strcmp(ui.picker.entries[2].name, "cube-solid.lua") == 0 &&
-        strcmp(ui.picker.entries[3].name, "cube.lua") == 0 &&
-        strcmp(ui.picker.entries[4].name, "default.lua") == 0 &&
-        strcmp(ui.picker.entries[5].name, "layers.lua") == 0);
+        ui.picker.count == demo_count);
+    for (i = 0; i < demo_count; ++i) {
+        BROWSER_CHECK("sort_demos", strcmp(ui.picker.entries[i].name, demos[i]) == 0);
+    }
     ui.browsing = 1;
     BROWSER_CHECK("render_picker", ui_picker(&ui, screen, chunky) && verify_source_view(screen, chunky));
     BROWSER_CHECK("single_click", BROWSER_CLICK(40, 44, 10U, 0U) == 0 &&
@@ -2567,18 +2608,24 @@ static int run_browser_regression(struct Screen *screen, uint8_t *chunky,
     BROWSER_CHECK("different_row_not_double_click", BROWSER_CLICK(40, 60, 10U, 100000U) == 0 &&
         ui.browsing && ui.picker.selected == 1);
     BROWSER_CHECK("double_click_load", BROWSER_CLICK(40, 60, 10U, 200000U) == 0 &&
-        !ui.browsing && strcmp(ui.source_path, "SYS:demos/cube-solid-chunky.lua") == 0 &&
+        !ui.browsing && strcmp(ui.source_path, "SYS:demos/cube-chunky.lua") == 0 &&
         ui.metrics.source_checksum != metrics->source_checksum && verify_source_view(screen, chunky));
     /* Every shipped demo loads through the real dispatcher; loading never runs it. */
-    for (i = 0; i < 6; ++i) {
+    for (i = 0; i < demo_count; ++i) {
         BROWSER_CHECK("ctrl_o_reopen", EDITOR_KEY(0U, IEQUALIFIER_CONTROL,
             &ctrl_o, 1U) == 0 && ui.browsing);
         BROWSER_CHECK("single_select", BROWSER_CLICK(40, (WORD)(44 + i * 16), 20U + (ULONG)i, 0U) == 0 && ui.browsing);
         BROWSER_CHECK("return_or_open_load",
             (i == 0 ? BROWSER_CLICK(140, 235, 25U, 0U) : BROWSER_KEY(0x44U)) == 0 &&
-            !ui.browsing && ui.state == DEMO_STATE_SOURCE);
+            !ui.browsing && ui.state == DEMO_STATE_SOURCE &&
+            strcmp(ui.source_path + strlen("SYS:demos/"), demos[i]) == 0);
         BROWSER_CHECK("source_bytes", miga80_source_view_checksum(source_buffer, strlen(source_buffer)) == ui.metrics.source_checksum);
     }
+    BROWSER_CHECK("reopen_for_f5", EDITOR_KEY(0U, IEQUALIFIER_CONTROL,
+        &ctrl_o, 1U) == 0 && ui.browsing);
+    ui.picker.selected = browser_find(&ui, "layers.lua");
+    BROWSER_CHECK("select_layers", ui.picker.selected >= 0 &&
+        BROWSER_KEY(0x44U) == 0 && !ui.browsing);
     BROWSER_CHECK("loaded_source_f5", BROWSER_KEY(DEMO_RAWKEY_F5) == 0 && ui.state == DEMO_STATE_RESULT &&
         last_runtime.fault_code == 0U && last_planar_lines > 0U);
     BROWSER_CHECK("result_escape", BROWSER_KEY(DEMO_RAWKEY_ESCAPE) == 0 && ui.state == DEMO_STATE_SOURCE &&
@@ -2749,7 +2796,7 @@ static int write_browser_report(const char *path, int passed)
     written = write_text(output, "miga80_browser_report=1\n") &&
         (passed ? write_text(output,
             "sys_demos_scan_sort=pass\nmouse_select_double_click=pass\n"
-            "all_six_demos_load=pass\nloaded_source_f5=pass\nresult_escape=pass\n"
+            "all_demos_load=pass\nloaded_source_f5=pass\nresult_escape=pass\n"
             "ctrl_o_mouse_reopen=pass\nfolders_filter_pagination=pass\n"
             "invalid_missing_large_preserve_source=pass\nempty_directory=pass\n"
             "long_lines_many_rows_load=pass\n"
@@ -3443,7 +3490,8 @@ int main(int argc, char **argv)
     const int cubepixeltest = argc > 3 && (strcmp(argv[3], "CUBEPIXELTEST") == 0 ||
                                          strcmp(argv[3], "SOLIDPIXELTEST") == 0);
     const int cubetest = solidtest || cubepixeltest || (argc > 3 && strcmp(argv[3], "CUBETEST") == 0);
-    const int cube = argc > 3 && strcmp(argv[3], "CUBE") == 0;
+    const int play = argc > 3 && (strcmp(argv[3], "PLAY") == 0 ||
+                                  strcmp(argv[3], "CUBE") == 0);
     const int selftest = argc > 3 && strcmp(argv[3], "SELFTEST") == 0;
     const int graphicstest = argc > 3 && strcmp(argv[3], "GRAPHICSTEST") == 0;
     const int stoptest = argc > 3 && strcmp(argv[3], "STOPTEST") == 0;
@@ -3573,20 +3621,9 @@ int main(int argc, char **argv)
         failure = "alloc_source_framebuffer";
         goto cleanup;
     }
-    {
-        enum Miga80SourceViewStatus view_status = miga80_source_view_render(
-            chunky, DEMO_SCREEN_WIDTH, source_buffer, source_size, &metrics);
-
-        if (view_status != MIGA80_SOURCE_VIEW_OK &&
-            miga80_source_view_render_editor(chunky, DEMO_SCREEN_WIDTH,
-                source_buffer, source_size, 0U, MIGA80_EDITOR_NO_ANCHOR,
-                0U, 0U, "MIGA-80 / LUA SOURCE",
-                "CTRL-S SAVE  SHIFT-CTRL-S SAVE AS  CTRL-O OPEN  F5 RUN",
-                &metrics) !=
-                    MIGA80_SOURCE_VIEW_OK) {
-            failure = "render_source_view";
-            goto cleanup;
-        }
+    if (!render_source_page(chunky, source_size, NULL, &metrics)) {
+        failure = "render_source_view";
+        goto cleanup;
     }
 
     /*
@@ -3638,12 +3675,12 @@ int main(int argc, char **argv)
         success = run_browser_regression(screen, chunky, &metrics);
     } else if (cubetest) {
         success = run_cube_regression(screen, chunky, &metrics, cubepixeltest, solidtest);
-    } else if (cube) {
+    } else if (play) {
         char error_status[MIGA80_SOURCE_VIEW_COLUMNS + 1U];
         const int completed = compile_and_run(screen, chunky, &metrics, report_path,
             error_status, sizeof(error_status));
         success = show_source_status(screen, chunky, completed
-            ? "CUBE FINISHED - F5 REPLAY - CTRL-Q EXIT" : error_status) &&
+            ? "DEMO FINISHED - F5 REPLAY - CTRL-Q EXIT" : error_status) &&
             run_event_loop(window, screen, chunky, &metrics, report_path, source_path,
                            browse);
     } else if (graphicstest) {

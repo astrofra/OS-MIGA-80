@@ -3,7 +3,8 @@ MIGA-80 LUA GRAPHICS DEMOS - DEVELOPMENT PREVIEW
 Boot release/miga80-<version>.adf on a PAL Amiga 1200 with 2 MiB Chip RAM and
 Kickstart 3.0 or 3.1. No Fast RAM is required. This reference floppy opens
 the graphical file selector at SYS:demos after a 3.2-second logo intro.
-The centered logo appears and disappears through glitch bands, accompanied
+The floppy boot block opens a black screen while the application loads.
+The logo with its RGB accent appears through glitch bands, accompanied
 by three "A-MI-GA" chords (low, high, middle). The 68000 synthesizes the sound
 at startup; Paula plays it in stereo. No recorded music file is needed.
 The intro runs once per launch, before the selector or source view appears.
@@ -11,7 +12,7 @@ Opening another file, F5 replay and ESC return never restart it.
 ESC or a left click skips the intro; CTRL-Q exits. NOSPLASH is available as
 a CLI option after the report path and optional BROWSE mode.
 
-The disk includes all six Lua demos:
+The disk includes eight Lua demos.
 
   default.lua       Mandelbrot fractal, chunky pixels.
   layers.lua        Lines and pixels on both playfields.
@@ -19,8 +20,10 @@ The disk includes all six Lua demos:
   cube-chunky.lua   Same cube, CPU lines and Kalms C2P.
   cube-solid.lua    Ten-second solid cube with flat lighting, blitter.
   cube-solid-chunky.lua  Same solid cube, ASM spans and Kalms C2P.
+  color-responses.lua    Palette and dithering study.
+  orbys.lua         One-minute Lua study of Orbys by POD (2016).
 
-Both solid cubes play mods/93_10_12_A_SYNTH_1.mod via Paula and CIA timers.
+Orbys and both solid cubes play mods/93_10_12_A_SYNTH_1.mod via Paula and CIA.
 The music stops when the demo ends or ESC is pressed.
 
 OPENING A DEMO
@@ -100,8 +103,8 @@ Interrupts remain active. PLANAR pset uses CPU bit writes in command order.
 
 sin(fix) and cos(fix) use radians and signed Q16.16. cls(u8) clears the
 selected layer. flip() publishes the hidden bitmap and waits until the
-previous bitmap is safe to draw into. Clear each PLANAR frame explicitly;
-flip does not clear or copy it. time() returns fix seconds since the first
+previous bitmap is safe to draw into. The PLANAR image persists across flips.
+Use cls(0) for a fresh frame. time() returns fix seconds since the first
 published frame, or zero before it. Double buffering uses another 128 KiB
 of Chip RAM and preserves the source screen. ESC works during buffer waits.
 

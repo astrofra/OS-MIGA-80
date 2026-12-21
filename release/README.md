@@ -2,7 +2,8 @@
 
 `miga80-<version>.adf` is the reference **development preview**, a bootable
 880 KiB OFS disk for a PAL Amiga 1200, 2 MiB Chip RAM, Kickstart 3.0/3.1.
-It shows the centered logo with a 3.2-second glitch intro and a procedural
+Its boot block opens a black screen while the application loads.
+It shows the RGB-accented logo with a 3.2-second glitch intro and a procedural
 “A–MI–GA” jingle, then opens the graphical file selector at `SYS:demos`.
 The intro runs once per application launch, before the file workflow appears;
 Ctrl+O, F5 and returns to the source do not replay it.
@@ -14,8 +15,11 @@ ESC or a left click skips the intro; CTRL-Q exits.
 - `cube-chunky.lua`: the same cube with CPU lines and Kalms C2P.
 - `cube-solid.lua`: two-axis cube with lit solid faces, direct blitter fill, ten seconds.
 - `cube-solid-chunky.lua`: the same solid cube with ASM spans and Kalms C2P.
+- `color-responses.lua` shows palette and dithering variations.
+- `orbys.lua` is a one-minute Lua adaptation of selected effects from
+  [Orbys by POD](https://www.pouet.net/prod.php?which=66974).
 
-Both solid cubes play `SYS:mods/93_10_12_A_SYNTH_1.mod` through the CIA-timed
+Orbys and both solid cubes play `SYS:mods/93_10_12_A_SYNTH_1.mod` through the CIA-timed
 ptplayer replayer. Playback stops on completion or ESC. See the
 [Lua music API](../documentation/MIGA-80-mod-playback.md).
 
@@ -42,6 +46,7 @@ Rebuild and validate from the repository root:
 gmake release
 gmake release-intro-fs-uae
 gmake release-fs-uae
+gmake orbys-fs-uae
 gmake solid-cube-fs-uae solid-cube-chunky-fs-uae
 ```
 
