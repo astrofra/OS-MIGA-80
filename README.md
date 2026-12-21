@@ -24,6 +24,8 @@ Double-click **orbys.lua** and press **F5** for a one-minute Lua study of
 bundled MOD to cue a rotating lattice of spheres and a spiral tunnel.
 `gmake orbys-adf` builds a separate autoboot copy in
 `build/distribution/miga80-orbys.adf`. Press ESC to stop and F5 to replay.
+The [Orbys measurements](documentation/MIGA-80-orbys.md) compare PLANAR
+and PIXEL lines, generated 68020 code and masked four-plane blits.
 
 The [solid cube demos](documentation/MIGA-80-solid-cube.md) add flat face lighting,
 direct blitter area fill and a chunky ASM span filler. Both now play the supplied

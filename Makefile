@@ -1548,6 +1548,35 @@ orbys-fs-uae: $(ORBYS_ADF) orbys-test
 	MIGA80_FS_UAE_TIMEOUT_SECONDS=210 $(MIGA80_DEMO_ADF_TESTER) $< \
 		$(ORBYS_REPORT) ORBYS
 
+ORBYS_BENCH := $(BENCHMARK_BUILD_DIR)/orbys
+.PHONY: orbys-blit-benchmark orbys-blit-fs-uae orbys-lines-fs-uae
+orbys-lines-fs-uae: $(MIGA80_RELEASE_ADF) $(COMPILER_ENCODER_TEST_PROGRAM)
+	@mkdir -p $(ORBYS_BENCH) $(REPORT_DIR)
+	@set -e; for layer in PIXEL PLANAR; do \
+		sed "s/@LAYER@/$$layer/" tests/benchmark/orbys/lines.lua.in >$(ORBYS_BENCH)/lines.lua; \
+		$(COMPILER_ENCODER_TEST_PROGRAM) --guarded $(ORBYS_BENCH)/lines.lua \
+			$(ORBYS_BENCH)/lines.bin $(ORBYS_BENCH)/lines.s >$(ORBYS_BENCH)/lines.txt; \
+		MIGA80_FS_UAE_TIMEOUT_SECONDS=120 $(MIGA80_DEMO_ADF_TESTER) $< \
+			$(ORBYS_BENCH)/lines.txt LINES-$$layer; \
+	done
+
+orbys-blit-benchmark: $(ORBYS_BENCH)/program
+$(ORBYS_BENCH)/stamp.s: tests/benchmark/orbys/generate-stamp.py
+	@mkdir -p $(@D)
+	$(PYTHON) $< >$@
+
+$(ORBYS_BENCH)/program: tests/benchmark/orbys/main.c $(ORBYS_BENCH)/stamp.s \
+		src/graphics/drawing.c src/graphics/c2p4_kalms.c src/graphics/c2p4_kalms.S \
+		src/graphics/drawing.h $(C2P4_HEADER) Makefile
+	$(TARGET_CC) $(PROJECT_CPPFLAGS) $(COMPILER_CPPFLAGS) $(TARGET_CFLAGS) $(filter %.c %.s %.S,$^) \
+		-Wl,--gc-sections -o $@ $(TARGET_RUNTIME)
+
+orbys-blit-fs-uae: stage orbys-blit-benchmark
+	MIGA80_FS_UAE_TIMEOUT_SECONDS=90 ./scripts/test-fs-uae-runtime.sh $(ORBYS_BENCH)/program -
+	@mkdir -p $(REPORT_DIR)
+	cp $(STAGING_DIR)/fs-uae-smoke.out $(REPORT_DIR)/orbys-blit.txt
+	@cat $(REPORT_DIR)/orbys-blit.txt
+
 $(BOOT_LOGO_HEADER): works/logo.png scripts/generate-boot-logo.py
 	$(PYTHON) scripts/generate-boot-logo.py $< $@
 

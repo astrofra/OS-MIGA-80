@@ -119,6 +119,7 @@ static uint32_t execution_budget = DEMO_EXECUTION_BUDGET;
 static int force_runtime_fault;
 static const char *last_failure;
 static struct Window *active_window;
+static UWORD *blank_pointer;
 static int supervisor_enabled = 1;
 static int escape_held;
 static struct miga80_supervisor_observation last_supervisor;
@@ -1393,6 +1394,7 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
     uint32_t framebuffer_checksum;
     const char *failure = "compiler_memory";
     int success = 0;
+    int pointer_hidden = 0;
 
     last_failure = NULL;
     ++compile_attempts;
@@ -1512,6 +1514,10 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
         if (animated && !miga80_host_drawing_animate(drawing, screen, &run_events.drawing)) {
             failure = "animation_memory";
             goto cleanup;
+        }
+        if (animated && blank_pointer != NULL) {
+            SetPointer(active_window, blank_pointer, 1, 16, 0, 0);
+            pointer_hidden = 1;
         }
     }
     last_drawing_context.sin_handler = (uint32_t)(uintptr_t)miga80_runtime_sin;
@@ -1641,6 +1647,7 @@ cleanup:
         last_planar_triangles = miga80_host_drawing_triangles(drawing);
         miga80_host_drawing_destroy(drawing);
     }
+    if (pointer_hidden) { ClearPointer(active_window); }
     last_failure = success ? NULL : failure;
     if (!success) {
         if (error_status[0] == '\0') {
@@ -3500,7 +3507,6 @@ int main(int argc, char **argv)
     struct Miga80SourceViewMetrics metrics;
     struct Screen *screen = NULL;
     struct Window *window = NULL;
-    UWORD *blank_pointer = NULL;
     uint8_t *chunky = NULL;
     size_t source_size = 0U;
     ULONG chip_revision;
@@ -3604,10 +3610,10 @@ int main(int argc, char **argv)
         goto cleanup;
     }
     active_window = window;
+    /* Reuse this transparent sprite during animations. Keep its Chip RAM
+     * alive until both the window and screen are closed. */
+    blank_pointer = (UWORD *)AllocMem(6U * sizeof(UWORD), MEMF_CHIP | MEMF_CLEAR);
     if (splash) {
-        /* One transparent sprite row, plus two leading/trailing control words.
-         * Keep its Chip RAM alive until the window and screen are closed. */
-        blank_pointer = (UWORD *)AllocMem(6U * sizeof(UWORD), MEMF_CHIP | MEMF_CLEAR);
         if (blank_pointer != NULL) {
             SetPointer(window, blank_pointer, 1, 16, 0, 0);
         } else {

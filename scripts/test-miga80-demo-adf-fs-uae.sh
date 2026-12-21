@@ -138,6 +138,11 @@ case "$MIGA80_MODE" in
     xdftool "$MIGA80_RUN_ADF" type S/Startup-Sequence |
       sed 's@RAM:MIGA80-BOOTED.TXT@SYS:BOOTED.TXT@' >"$MIGA80_TEST_STARTUP"
     ;;
+  LINES-PIXEL|LINES-PLANAR)
+    xdftool -f "$MIGA80_RUN_ADF" write "${MIGA80_EXPECTED%.txt}.lua" demos/lines.lua
+    printf '%s\n' 'SYS:MIGA80 SYS:demos/lines.lua SYS:BOOTED.TXT AUTORUN' \
+      >"$MIGA80_TEST_STARTUP"
+    ;;
   SOLIDTEST|SOLIDPIXELTEST)
     MIGA80_SOLID_FILE=cube-solid.lua
     if [ "$MIGA80_MODE" = SOLIDPIXELTEST ]; then MIGA80_SOLID_FILE=cube-solid-chunky.lua; fi
@@ -237,7 +242,7 @@ for ((second = 0; second < MIGA80_TIMEOUT_SECONDS; ++second)); do
            /usr/bin/grep -Eq '^result=(pass|fail)$'; then
         break
       fi
-    elif [ "$MIGA80_MODE" = AUTORUN ] || [ "$MIGA80_MODE" = AUTORUN_DIRECT ] || [ "$MIGA80_MODE" = ORBYS ]; then
+    elif [[ "$MIGA80_MODE" = AUTORUN* || "$MIGA80_MODE" = ORBYS || "$MIGA80_MODE" = LINES-* ]]; then
       if /usr/bin/grep -Eq '^(miga80_source_view_report=2|result=fail)$' \
            "$MIGA80_CANDIDATE_REPORT" &&
          /usr/bin/tail -n 1 "$MIGA80_CANDIDATE_REPORT" |
@@ -263,16 +268,18 @@ if ! xdftool "$MIGA80_RUN_ADF" read BOOTED.TXT "$MIGA80_REPORT" \
   exit 1
 fi
 
-if [ "$MIGA80_MODE" = ORBYS ]; then
-  /bin/cp "$MIGA80_REPORT" "$MIGA80_PROJECT_ROOT/build/reports/orbys-fs-uae.txt"
-  python3 - "$MIGA80_REPORT" "$MIGA80_EXPECTED" <<'PY_ORBYS'
+if [[ "$MIGA80_MODE" = ORBYS || "$MIGA80_MODE" = LINES-* ]]; then
+  name=$(printf '%s' "$MIGA80_MODE" | tr '[:upper:]' '[:lower:]')
+  /bin/cp "$MIGA80_REPORT" "$MIGA80_PROJECT_ROOT/build/reports/$name-fs-uae.txt"
+  python3 - "$MIGA80_REPORT" "$MIGA80_EXPECTED" "$MIGA80_MODE" <<'PY_ORBYS'
 from pathlib import Path
 import sys
 
 def report(path):
     return dict(line.split("=", 1) for line in Path(path).read_text().splitlines())
 
-amiga, host = map(report, sys.argv[1:])
+amiga, host = map(report, sys.argv[1:3])
+mode = sys.argv[3]
 assert amiga.get("result") == "pass" and amiga.get("miga80_source_view_report") == "2", amiga
 for field in ("native_execution", "runtime_stack_guards", "compiler_stack_restore"):
     assert amiga[field] == "pass", amiga
@@ -282,10 +289,20 @@ for field in ("encoded_bytes", "encoded_checksum"):
     assert amiga[field] == host["o1_" + field], amiga
 assert amiga["runtime_fault"] == "0" and int(amiga["execution_budget_remaining"]) > 0, amiga
 assert amiga["music_starts"] == "1" and amiga["music_dma_seen"] == "15", amiga
-assert 3000 <= int(amiga["music_ticks"]) < 3120, amiga
 frames, seconds = int(amiga["frames"]), int(amiga["elapsed_q16"]) / 65536
-assert frames >= 8 and 60.7 <= seconds < 62, amiga
-print(f"PASS  Orbys, matching 68020 code, four Paula channels, {frames} frames "
+lines, conversions = int(amiga["planar_lines"]), int(amiga["c2p_calls"])
+if mode == "ORBYS":
+    assert 3000 <= int(amiga["music_ticks"]) < 3120, amiga
+    assert frames >= 8 and 60.7 <= seconds < 62, amiga
+    assert lines > 112 and 0 < conversions < frames, amiga
+else:
+    assert frames >= 2 and 12 <= seconds < 13, amiga
+    assert 590 <= int(amiga["music_ticks"]) < 665, amiga
+    if mode == "LINES-PLANAR":
+        assert lines == 52 * frames and conversions == 0, amiga
+    else:
+        assert lines == 0 and conversions == frames, amiga
+print(f"PASS  {mode}, matching 68020 code, four Paula channels, {frames} frames "
       f"in {seconds:.2f} s ({frames/seconds:.2f} fps)")
 PY_ORBYS
   exit 0
