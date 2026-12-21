@@ -754,7 +754,7 @@ $(MIGA80_DEMO_PROGRAM): $(PTPLAYER_OBJECT) $(BOOT_LOGO_HEADER) $(BOOT_JINGLE_OBJ
 		$(SOURCE_VIEW_PALETTE_HEADER) $(FONT4X8_GENERATED_HEADER) \
 		$(C2P_REFERENCE_SOURCE) $(C2P_REFERENCE_HEADER) Makefile
 	@mkdir -p $(MIGA80_DEMO_BUILD_DIR)
-	$(TARGET_CC) $(PROJECT_CPPFLAGS) $(COMPILER_CPPFLAGS) \
+	$(TARGET_CC) $(PROJECT_CPPFLAGS) $(MIGA80_DEMO_CPPFLAGS) $(COMPILER_CPPFLAGS) \
 		-I$(FONT4X8_GENERATED_DIR) \
 		$(TARGET_CFLAGS) $(MIGA80_DEMO_SOURCE) $(SOURCE_VIEW_SOURCE) \
 		$(SOURCE_VIEW_PALETTE_SOURCE) $(C2P_REFERENCE_SOURCE) \
@@ -1558,8 +1558,31 @@ orbys-fs-uae: $(ORBYS_ADF) orbys-test
 	MIGA80_FS_UAE_TIMEOUT_SECONDS=210 $(MIGA80_DEMO_ADF_TESTER) $< \
 		$(ORBYS_REPORT) ORBYS
 
+# Separate executable and disk. The reference build keeps synchronous flip().
+A1200_BENCH := $(BENCHMARK_BUILD_DIR)/a1200
+A1200_DISK := $(A1200_BENCH)/$(MIGA80_RELEASE_BASENAME)
+A1200_FAST_KIB ?= 4096
+A1200_JOBS ?= 2
+.PHONY: a1200-benchmark-disk a1200-compare orbys-overlap-adf
+a1200-benchmark-disk:
+	$(MAKE) MIGA80_DEMO_BUILD_DIR=$(A1200_BENCH)/bin \
+		MIGA80_DEMO_CPPFLAGS=-DMIGA80_OBJECT_BENCH \
+		MIGA80_RELEASE_ADF=$(A1200_DISK).adf MIGA80_RELEASE_MANIFEST=$(A1200_DISK).manifest.json release
+
+a1200-compare: a1200-benchmark-disk $(COMPILER_ENCODER_TEST_PROGRAM)
+	$(PYTHON) scripts/compare-a1200.py $(A1200_DISK).adf $(COMPILER_ENCODER_TEST_PROGRAM) \
+		--fast-kib $(A1200_FAST_KIB) --jobs $(A1200_JOBS) $(if $(A1200_SCENES),--scenes $(A1200_SCENES))
+
+orbys-overlap-adf: a1200-benchmark-disk assets/demo/Startup-Orbys
+	sed 's/ PLAY$$/ PLAY OVERLAP/' assets/demo/Startup-Orbys >$(A1200_BENCH)/Startup-Overlap
+	cp $(A1200_DISK).adf $(A1200_BENCH)/orbys-overlap.tmp.adf
+	xdftool -f $(A1200_BENCH)/orbys-overlap.tmp.adf delete S/Startup-Sequence + \
+		write $(A1200_BENCH)/Startup-Overlap S/Startup-Sequence
+	xdfscan $(A1200_BENCH)/orbys-overlap.tmp.adf
+	mv $(A1200_BENCH)/orbys-overlap.tmp.adf $(A1200_BENCH)/orbys-overlap.adf
+
 ORBYS_BENCH := $(BENCHMARK_BUILD_DIR)/orbys
-.PHONY: orbys-blit-benchmark orbys-blit-fs-uae orbys-lines-fs-uae
+.PHONY: orbys-blit-benchmark orbys-blit-fs-uae orbys-blit-compare orbys-lines-fs-uae
 orbys-lines-fs-uae: $(MIGA80_RELEASE_ADF) $(COMPILER_ENCODER_TEST_PROGRAM)
 	@mkdir -p $(ORBYS_BENCH) $(REPORT_DIR)
 	@set -e; for layer in PIXEL PLANAR; do \
@@ -1586,6 +1609,17 @@ orbys-blit-fs-uae: stage orbys-blit-benchmark
 	@mkdir -p $(REPORT_DIR)
 	cp $(STAGING_DIR)/fs-uae-smoke.out $(REPORT_DIR)/orbys-blit.txt
 	@cat $(REPORT_DIR)/orbys-blit.txt
+
+# These runs share the staged Workbench volume and must be sequential.
+orbys-blit-compare: stage orbys-blit-benchmark
+	@set -e; for kib in 0 $(A1200_FAST_KIB); do \
+		out="$(A1200_BENCH)/blit/fast-$$kib"; mkdir -p "$$out"; \
+		MIGA80_FS_UAE_TIMEOUT_SECONDS=90 MIGA80_FS_UAE_FAST_MEMORY_KIB=$$kib \
+			./scripts/test-fs-uae-runtime.sh $(ORBYS_BENCH)/program -; \
+		cp $(STAGING_DIR)/fs-uae-smoke.out "$$out/report.txt"; \
+		echo "$$kib KiB Fast"; cat "$$out/report.txt"; \
+		grep -qx 'result=pass' "$$out/report.txt"; \
+	done
 
 $(BOOT_LOGO_HEADER): works/logo.png scripts/generate-boot-logo.py
 	$(PYTHON) scripts/generate-boot-logo.py $< $@

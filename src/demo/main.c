@@ -130,6 +130,9 @@ static UWORD *blank_pointer;
 static struct miga80_video_stats last_video;
 static struct { int muted, sprite_paused, restored; } last_mouse;
 static int supervisor_enabled = 1;
+#ifdef MIGA80_OBJECT_BENCH
+static int overlap_objects;
+#endif
 static int escape_held;
 static struct miga80_supervisor_observation last_supervisor;
 static int test_graphics;
@@ -544,6 +547,17 @@ static int write_run_report(const char *path, const struct Miga80SourceViewMetri
                 write_text(output, "\nobject_span_q16=") &&
                 write_decimal(output, last_objects.last_q16 - last_objects.first_q16) &&
                 write_text(output, "\n");
+#ifdef MIGA80_OBJECT_BENCH
+            success = success &&
+                write_text(output, "object_early=") && write_decimal(output, last_objects.early) &&
+                write_text(output, "\nobject_confirmed=") && write_decimal(output, last_objects.confirmed) &&
+                write_text(output, "\ncode_mem=") && write_decimal(output, last_objects.code_mem) &&
+                write_text(output, "\nstack_mem=") && write_decimal(output, last_objects.stack_mem) &&
+                write_text(output, "\nsheet_mem=") && write_decimal(output, last_objects.sheet_mem) &&
+                write_text(output, "\ncache_mem=") && write_decimal(output, last_objects.cache_mem) &&
+                write_text(output, "\nbitmap_mem=") && write_decimal(output, last_objects.bitmap_mem) &&
+                write_text(output, "\n");
+#endif
         }
     }
     success = success && write_text(output,
@@ -1607,6 +1621,12 @@ static int __attribute__((noinline)) compile_and_run_on_current_stack(void)
             failure = "animation_memory";
             goto cleanup;
         }
+#ifdef MIGA80_OBJECT_BENCH
+        if (animated && sprites) {
+            miga80_host_object_benchmark(drawing, code, runtime_stack,
+                                         supervisor_enabled && overlap_objects);
+        }
+#endif
     }
     last_drawing_context.sin_handler = (uint32_t)(uintptr_t)miga80_runtime_sin;
     last_drawing_context.cos_handler = (uint32_t)(uintptr_t)miga80_runtime_cos;
@@ -3023,6 +3043,12 @@ static int run_graphics_regression(struct Screen *screen, uint8_t *chunky)
             !last_mouse.muted || !last_mouse.restored ||
             (cube && (last_animation_frames != 1U || last_video.xor_batches != 1U ||
                 last_video.masked_words != 0U || last_c2p.calls != 0U)) ||
+#ifdef MIGA80_OBJECT_BENCH
+            /* The last three sprite frames use an empty PIXEL background.
+             * The final one returns directly from Lua after flip(). */
+            (objects && (last_objects.confirmed != last_objects.frames ||
+                last_objects.early != (overlap_objects && supervisor_enabled ? 3U : 0U))) ||
+#endif
             (objects && (last_animation_frames != 12U || last_objects.frames != 5U ||
                 last_video.pf2_copies != 5U || last_video.pf2_discards != 1U ||
                 last_video.xor_batches != 1U || last_video.xor_words != 4096U ||
@@ -3668,6 +3694,10 @@ int main(int argc, char **argv)
     for (argument = 3; argument < argc; ++argument) {
         if (strcmp(argv[argument], "NOSPLASH") == 0) {
             splash = 0;
+#ifdef MIGA80_OBJECT_BENCH
+        } else if ((play || graphicstest) && strcmp(argv[argument], "OVERLAP") == 0) {
+            overlap_objects = 1;
+#endif
         } else if (strcmp(argv[argument], "NOSUPERVISOR") == 0) {
             supervisor_enabled = 0;
         } else if (strcmp(argv[argument], "SUPERVISOR") == 0) {

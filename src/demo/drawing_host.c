@@ -60,6 +60,9 @@ struct miga80_host_drawing {
     enum miga80_c2p_backend backend;
     struct miga80_c2p_stats c2p;
     struct miga80_object_stats objects;
+#ifdef MIGA80_OBJECT_BENCH
+    int overlap, awaiting_display;
+#endif
     struct miga80_video_stats video;
     struct miga80_bob_cache *cache;
     struct miga80_bob batch[MIGA80_BOB_BATCH];
@@ -474,6 +477,10 @@ static void end_blits(UWORD saved)
     Permit();
 }
 
+#ifdef MIGA80_OBJECT_BENCH
+static void drain_objects(struct miga80_host_drawing *drawing);
+#endif
+
 void miga80_host_drawing_flush(struct miga80_host_drawing *drawing)
 {
     ULONG index;
@@ -482,6 +489,11 @@ void miga80_host_drawing_flush(struct miga80_host_drawing *drawing)
     if (drawing->count == 0U) {
         return;
     }
+#ifdef MIGA80_OBJECT_BENCH
+    /* A successful return can flush trailing PLANAR commands after joining
+     * the worker, even if the last object frame still owns the bitmap. */
+    drain_objects(drawing);
+#endif
     begin_planar_write(drawing, drawing->commands[0].kind == DRAW_CLEAR);
     saved_dma = begin_blits(drawing);
     for (index = draw_planar_fill(drawing); index < drawing->count; ++index) {
@@ -629,10 +641,62 @@ static void draw_objects(struct miga80_host_drawing *drawing, struct BitMap *bit
     ++drawing->objects.frames;
 }
 
+static void confirm_frame(struct miga80_host_drawing *drawing, int released_list)
+{
+    if (miga80_animation_frames(drawing->animation) == 1U) { sample_display(&drawing->video); }
+    /* With early release the worker can already be building the next list. */
+    if (released_list || (drawing->surface.sprites != NULL && drawing->surface.sprites->count)) {
+        drawing->objects.last_q16 = miga80_animation_time(drawing->animation);
+        if (drawing->objects.frames == 1U) {
+            drawing->objects.first_q16 = drawing->objects.last_q16;
+        }
+#ifdef MIGA80_OBJECT_BENCH
+        ++drawing->objects.confirmed;
+#endif
+    }
+    set_back_planes(drawing);
+    /* A full clear can replace the old image without ever reading it. */
+    if (drawing->pf2 == PF2_MODIFIED) { drawing->pf2 = PF2_STALE; }
+}
+
+#ifdef MIGA80_OBJECT_BENCH
+void miga80_host_object_benchmark(struct miga80_host_drawing *d,
+    APTR code, APTR stack, int overlap)
+{
+    struct BitMap *back = miga80_animation_back(d->animation);
+    const ULONG mask = MEMF_CHIP | MEMF_FAST;
+    d->overlap = overlap;
+    d->objects.code_mem = TypeOfMem(code) & mask;
+    d->objects.stack_mem = TypeOfMem(stack) & mask;
+    d->objects.sheet_mem = TypeOfMem(d->surface.sprites) & mask;
+    d->objects.cache_mem = TypeOfMem(d->cache->data) & mask;
+    d->objects.bitmap_mem = TypeOfMem(back->Planes[0]) & mask;
+}
+
+static int poll_objects(struct miga80_host_drawing *drawing)
+{
+    if (!drawing->awaiting_display) { return 1; }
+    if (!miga80_animation_poll(drawing->animation)) { return 0; }
+    confirm_frame(drawing, 1);
+    drawing->awaiting_display = 0;
+    return 1;
+}
+
+static void drain_objects(struct miga80_host_drawing *drawing)
+{
+    while (!poll_objects(drawing)) { Wait(miga80_animation_signals(drawing->animation)); }
+}
+#endif
+
 static int service_drawing(void *data, ULONG signals)
 {
     struct miga80_host_drawing *drawing = data;
     (void)signals;
+#ifdef MIGA80_OBJECT_BENCH
+    /* Preserve a new request across partial replies. No commands, clears
+     * or pointer swaps can run until both SafeMessage and DispMessage. */
+    if (!poll_objects(drawing)) { return 1; }
+#endif
     if (drawing->pending == 1U) {
         miga80_host_drawing_flush(drawing);
         drawing->pending = 0U;
@@ -679,6 +743,19 @@ static int service_drawing(void *data, ULONG signals)
         back->stale = 0;
         draw_objects(drawing, bitmap, back);
         if (!miga80_animation_request(drawing->animation)) { return 0; }
+#ifdef MIGA80_OBJECT_BENCH
+        /* Only the benchmark opts in. Start time on a confirmed frame.
+         * The old list is fully consumed, including the last DMA write. */
+        if (drawing->overlap && drawing->surface.layer == MIGA80_LAYER_OBJECTS &&
+            drawing->surface.sprites != NULL && drawing->surface.sprites->count &&
+            drawing->objects.frames > 1U && drawing->pf2 == PF2_SYNCED &&
+            !drawing->pixel_present) {
+            ++drawing->objects.early;
+            drawing->awaiting_display = 1;
+            drawing->pending = 0U;
+            return 1;
+        }
+#endif
         drawing->pending = 3U;
     } else if (drawing->pending == 4U) {
         miga80_host_drawing_flush(drawing);
@@ -690,17 +767,7 @@ static int service_drawing(void *data, ULONG signals)
         drawing->pending = 0U;
     }
     if (drawing->pending == 3U && miga80_animation_poll(drawing->animation)) {
-        if (miga80_animation_frames(drawing->animation) == 1U) { sample_display(&drawing->video); }
-        if (drawing->surface.sprites != NULL && drawing->surface.sprites->count) {
-            drawing->objects.last_q16 = miga80_animation_time(drawing->animation);
-            if (drawing->objects.frames == 1U) {
-                drawing->objects.first_q16 = drawing->objects.last_q16;
-            }
-        }
-        set_back_planes(drawing);
-        /* Defer preservation until a partial write or the next flip.
-         * A full clear can replace the old image without ever reading it. */
-        if (drawing->pf2 == PF2_MODIFIED) { drawing->pf2 = PF2_STALE; }
+        confirm_frame(drawing, 0);
         drawing->pending = 0U;
     }
     return 1;
@@ -794,6 +861,9 @@ int miga80_host_drawing_animate(struct miga80_host_drawing *drawing,
 void miga80_host_drawing_finish(struct miga80_host_drawing *drawing, int keep_frame)
 {
     unsigned int plane;
+#ifdef MIGA80_OBJECT_BENCH
+    drain_objects(drawing);
+#endif
     if (keep_frame && drawing->surface.sprites != NULL && drawing->surface.sprites->count) {
         miga80_sprites_flatten(drawing->surface.sprites, drawing->surface.pixels);
         drawing->surface.sprites->count = 0U;

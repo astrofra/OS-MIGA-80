@@ -24,7 +24,14 @@ void miga80_host_video_stats(struct miga80_host_drawing *drawing,
     struct miga80_video_stats *stats);
 struct miga80_object_stats {
     ULONG frames, count, conversions, first_q16, last_q16;
+#ifdef MIGA80_OBJECT_BENCH
+    ULONG early, confirmed, code_mem, stack_mem, sheet_mem, cache_mem, bitmap_mem;
+#endif
 };
+#ifdef MIGA80_OBJECT_BENCH
+void miga80_host_object_benchmark(struct miga80_host_drawing *drawing,
+    APTR code, APTR stack, int overlap);
+#endif
 int miga80_host_drawing_sprites(struct miga80_host_drawing *drawing, int animated);
 void miga80_host_object_stats(struct miga80_host_drawing *drawing,
     struct miga80_object_stats *stats);

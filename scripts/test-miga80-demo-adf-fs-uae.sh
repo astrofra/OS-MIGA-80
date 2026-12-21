@@ -7,11 +7,12 @@ MIGA80_LOCAL_CONFIG="${MIGA80_LOCAL_CONFIG:-$MIGA80_PROJECT_ROOT/config/fs-uae/l
 MIGA80_SOURCE_ADF="${1:-$MIGA80_PROJECT_ROOT/build/distribution/miga80-source-view.adf}"
 MIGA80_EXPECTED="${2:-$MIGA80_PROJECT_ROOT/tests/smoke/source-view-adf/expected.txt}"
 MIGA80_MODE="${3:-SOURCE}"
-MIGA80_RUN_DIR="$MIGA80_PROJECT_ROOT/build/fs-uae-demo-adf"
+MIGA80_OUTPUT="${MIGA80_FS_UAE_OUTPUT:-$MIGA80_PROJECT_ROOT/build}"
+MIGA80_RUN_DIR="$MIGA80_OUTPUT/fs-uae-demo-adf"
 MIGA80_RUN_ADF="$MIGA80_RUN_DIR/miga80-source-view-run.adf"
 MIGA80_SNAPSHOT_ADF="$MIGA80_RUN_DIR/poll-snapshot.adf"
 MIGA80_CONFIG="$MIGA80_RUN_DIR/a1200-pal-source-view.fs-uae"
-MIGA80_REPORT="$MIGA80_PROJECT_ROOT/build/reports/source-view-adf-fs-uae.txt"
+MIGA80_REPORT="$MIGA80_OUTPUT/reports/source-view-adf-fs-uae.txt"
 MIGA80_CANDIDATE_REPORT="$MIGA80_RUN_DIR/candidate-report.txt"
 MIGA80_TEST_STARTUP="$MIGA80_RUN_DIR/Startup-Sequence.test"
 MIGA80_TIMEOUT_SECONDS="${MIGA80_FS_UAE_TIMEOUT_SECONDS:-45}"
@@ -134,9 +135,19 @@ case "$MIGA80_MODE" in
     python3 "$MIGA80_PROJECT_ROOT/scripts/prepare-browser-test.py" "$MIGA80_RUN_ADF"
     ;;
   ORBYS)
-    # Keep the autoboot command, redirect only its report to the test copy.
-    xdftool "$MIGA80_RUN_ADF" type S/Startup-Sequence |
-      sed 's@RAM:MIGA80-BOOTED.TXT@SYS:BOOTED.TXT@' >"$MIGA80_TEST_STARTUP"
+    case "${MIGA80_OBJECT_SCHEDULE:-}" in
+      serial|overlap)
+        extra=""
+        if [ "$MIGA80_OBJECT_SCHEDULE" = overlap ]; then extra=" OVERLAP"; fi
+        printf 'SYS:MIGA80 SYS:demos/orbys.lua SYS:BOOTED.TXT PLAY%s\n' "$extra" >"$MIGA80_TEST_STARTUP"
+        ;;
+      "")
+        # Keep the autoboot command, redirect only its report to the test copy.
+        xdftool "$MIGA80_RUN_ADF" type S/Startup-Sequence |
+          sed 's@RAM:MIGA80-BOOTED.TXT@SYS:BOOTED.TXT@' >"$MIGA80_TEST_STARTUP"
+        ;;
+      *) printf 'Unknown object schedule %s\n' "$MIGA80_OBJECT_SCHEDULE" >&2; exit 1 ;;
+    esac
     ;;
   LINES-PIXEL|LINES-PLANAR)
     xdftool -f "$MIGA80_RUN_ADF" write "${MIGA80_EXPECTED%.txt}.lua" demos/lines.lua
@@ -151,14 +162,24 @@ case "$MIGA80_MODE" in
       >"$MIGA80_TEST_STARTUP"
     ;;
   CUBETEST|CUBEPIXELTEST)
+    cube_source=MIGA80:DATA/CUBE.LUA
+    if [ "${MIGA80_BENCH_DISK:-0}" = 1 ]; then
+      cube_source=SYS:demos/cube.lua
+      if [ "$MIGA80_MODE" = CUBEPIXELTEST ]; then cube_source=SYS:demos/cube-chunky.lua; fi
+    fi
     printf '%s\n' \
-      "MIGA80:MIGA80 MIGA80:DATA/CUBE.LUA MIGA80:BOOTED.TXT $MIGA80_MODE $MIGA80_C2P_ARGUMENT" \
+      "MIGA80:MIGA80 $cube_source MIGA80:BOOTED.TXT $MIGA80_MODE $MIGA80_C2P_ARGUMENT" \
       >"$MIGA80_TEST_STARTUP"
     ;;
   AUTORUN|SELFTEST|STOPTEST|GRAPHICSTEST)
-    printf '%s\n' \
-      "MIGA80:MIGA80 MIGA80:DATA/DEFAULT.LUA MIGA80:BOOTED.TXT $MIGA80_MODE $MIGA80_C2P_ARGUMENT" \
-      >"$MIGA80_TEST_STARTUP"
+    if [ "$MIGA80_MODE" = GRAPHICSTEST ] && [ "${MIGA80_BENCH_DISK:-0}" = 1 ]; then
+      printf '%s\n' 'SYS:MIGA80 SYS:demos/default.lua SYS:BOOTED.TXT GRAPHICSTEST OVERLAP' \
+        >"$MIGA80_TEST_STARTUP"
+    else
+      printf '%s\n' \
+        "MIGA80:MIGA80 MIGA80:DATA/DEFAULT.LUA MIGA80:BOOTED.TXT $MIGA80_MODE $MIGA80_C2P_ARGUMENT" \
+        >"$MIGA80_TEST_STARTUP"
+    fi
     ;;
   GRAPHICSTEST_DIRECT)
     printf '%s\n' \
@@ -270,7 +291,7 @@ fi
 
 if [[ "$MIGA80_MODE" = ORBYS || "$MIGA80_MODE" = LINES-* ]]; then
   name=$(printf '%s' "$MIGA80_MODE" | tr '[:upper:]' '[:lower:]')
-  /bin/cp "$MIGA80_REPORT" "$MIGA80_PROJECT_ROOT/build/reports/$name-fs-uae.txt"
+  /bin/cp "$MIGA80_REPORT" "$MIGA80_OUTPUT/reports/$name-fs-uae.txt"
   python3 - "$MIGA80_REPORT" "$MIGA80_EXPECTED" "$MIGA80_MODE" <<'PY_ORBYS'
 from pathlib import Path
 import sys
@@ -334,12 +355,12 @@ fi
 
 if [ "$MIGA80_MODE" = CUBETEST ] || [ "$MIGA80_MODE" = CUBEPIXELTEST ] || [ "$MIGA80_MODE" = SOLIDTEST ] || [ "$MIGA80_MODE" = SOLIDPIXELTEST ]; then
   if [ "$MIGA80_MODE" = SOLIDTEST ] || [ "$MIGA80_MODE" = SOLIDPIXELTEST ]; then
-    /bin/cp "$MIGA80_REPORT" "$MIGA80_PROJECT_ROOT/build/reports/$MIGA80_MODE-fs-uae.txt"
+    /bin/cp "$MIGA80_REPORT" "$MIGA80_OUTPUT/reports/$MIGA80_MODE-fs-uae.txt"
   elif [ "$MIGA80_MODE" = CUBEPIXELTEST ]; then
-    /bin/cp "$MIGA80_REPORT" "$MIGA80_PROJECT_ROOT/build/reports/cube-chunky-fs-uae.txt"
-    /bin/cp "$MIGA80_REPORT" "$MIGA80_PROJECT_ROOT/build/reports/cube-chunky-$MIGA80_C2P_REPORT_NAME-fs-uae.txt"
+    /bin/cp "$MIGA80_REPORT" "$MIGA80_OUTPUT/reports/cube-chunky-fs-uae.txt"
+    /bin/cp "$MIGA80_REPORT" "$MIGA80_OUTPUT/reports/cube-chunky-$MIGA80_C2P_REPORT_NAME-fs-uae.txt"
   else
-    /bin/cp "$MIGA80_REPORT" "$MIGA80_PROJECT_ROOT/build/reports/cube-fs-uae.txt"
+    /bin/cp "$MIGA80_REPORT" "$MIGA80_OUTPUT/reports/cube-fs-uae.txt"
   fi
   python3 - "$MIGA80_REPORT" "$MIGA80_C2P_EXPECTED" "$MIGA80_MODE" "$MIGA80_SOURCE_ADF" "$MIGA80_FAST_MEMORY" "$MIGA80_C2P_REPORT_NAME" <<'PY_CHECK'
 import hashlib, json, pathlib, sys
@@ -405,25 +426,25 @@ printf 'PASS  standalone MIGA-80 ADF booted and opened the source view\n'
 printf 'PASS  AGA readback matches the canonical 4x8 source framebuffer\n'
 if [ "$MIGA80_MODE" = AUTORUN ]; then
   /bin/cp "$MIGA80_REPORT" \
-    "$MIGA80_PROJECT_ROOT/build/reports/source-view-adf-autorun-fs-uae.txt"
+    "$MIGA80_OUTPUT/reports/source-view-adf-autorun-fs-uae.txt"
   printf 'PASS  on-target source compilation and native execution completed\n'
 fi
 
 if [ "$MIGA80_MODE" = AUTORUN_DIRECT ]; then
   /bin/cp "$MIGA80_REPORT" \
-    "$MIGA80_PROJECT_ROOT/build/reports/source-view-adf-direct-fs-uae.txt"
+    "$MIGA80_OUTPUT/reports/source-view-adf-direct-fs-uae.txt"
   printf 'PASS  native execution with NOSUPERVISOR completed\n'
 fi
 
 if [ "$MIGA80_MODE" = SELFTEST ]; then
   /bin/cp "$MIGA80_REPORT" \
-    "$MIGA80_PROJECT_ROOT/build/reports/source-view-adf-workflow-fs-uae.txt"
+    "$MIGA80_OUTPUT/reports/source-view-adf-workflow-fs-uae.txt"
   printf 'PASS  repeated compile/run/fault/source cycles and cleanup completed\n'
 fi
 
 if [ "$MIGA80_MODE" = STOPTEST ]; then
   /bin/cp "$MIGA80_REPORT" \
-    "$MIGA80_PROJECT_ROOT/build/reports/source-view-adf-stop-fs-uae.txt"
+    "$MIGA80_OUTPUT/reports/source-view-adf-stop-fs-uae.txt"
   printf 'PASS  input.device Escape stopped guarded, unguarded, and stalled code\n'
 fi
 
@@ -434,18 +455,18 @@ if [ "$MIGA80_MODE" = GRAPHICSTEST ] || [ "$MIGA80_MODE" = GRAPHICSTEST_DIRECT ]
     MIGA80_GRAPHICS_REPORT=source-view-adf-graphics-direct-fs-uae.txt
   fi
   /bin/cp "$MIGA80_REPORT" \
-    "$MIGA80_PROJECT_ROOT/build/reports/$MIGA80_GRAPHICS_REPORT"
+    "$MIGA80_OUTPUT/reports/$MIGA80_GRAPHICS_REPORT"
   printf 'PASS  masked OBJECTS, PLANAR blitter and PIXEL CPU match the host reference on both playfields\n'
 fi
 
 if [ "$MIGA80_MODE" = BROWSERTEST ]; then
   /bin/cp "$MIGA80_REPORT" \
-    "$MIGA80_PROJECT_ROOT/build/reports/release-browser-fs-uae.txt"
+    "$MIGA80_OUTPUT/reports/release-browser-fs-uae.txt"
   printf 'PASS  SYS: browser, mouse/keyboard loading, errors, execution and cleanup\n'
 fi
 
 if [ "$MIGA80_MODE" = INTROTEST ]; then
   /bin/cp "$MIGA80_REPORT" \
-    "$MIGA80_PROJECT_ROOT/build/reports/release-intro-fs-uae.txt"
+    "$MIGA80_OUTPUT/reports/release-intro-fs-uae.txt"
   printf 'PASS  logo intro, generated PCM on Paula, Escape, palette and resource cleanup\n'
 fi
