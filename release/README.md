@@ -17,7 +17,10 @@ ESC or a left click skips the intro; CTRL-Q exits.
 - `cube-solid-chunky.lua`: the same solid cube with ASM spans and Kalms C2P.
 - `color-responses.lua` shows palette and dithering variations.
 - `orbys.lua` is a one-minute Lua adaptation of selected effects from
-  [Orbys by POD](https://www.pouet.net/prod.php?which=66974).
+  [Orbys by POD](https://www.pouet.net/prod.php?which=66974). It generates a
+  sphere on the sprite sheet, then draws a 4 × 4 × 4 grid with masked blits.
+  See [the sprite API](../documentation/MIGA-80-drawing-primitives.md#sprite-sheet-and-object-list)
+  and [the measurements](../documentation/MIGA-80-orbys.md).
 
 Orbys and both solid cubes play `SYS:mods/93_10_12_A_SYNTH_1.mod` through the CIA-timed
 ptplayer replayer. Playback stops on completion or ESC. See the
